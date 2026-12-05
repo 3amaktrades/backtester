@@ -1,0 +1,37 @@
+# Example backtest settings. Copy this file for each idea you test.
+# Run:  python -m backtester run configs/example.toml
+# Try it without any data first:  python -m backtester run configs/example.toml --synthetic
+
+[data]
+bars = "data/bars/NQ_15s.parquet"        # made with: python -m backtester build-bars ...
+fine_bars = "data/raw/NQ.v.0_ohlcv-1s"  # optional 1-second data to settle same-bar stop/target; "" to skip
+start = "2024-01-01"
+end = "2025-01-01"
+
+[backtest]
+symbol = "NQ"
+bar_interval = "15s"         # must match the bars file
+default_qty = 1
+limit_fill = "through"       # limit orders need price to trade THROUGH the level ("touch" is looser)
+flatten_on_roll = true
+force_flat_at = "15:55"      # New York time; remove this line to allow overnight holds
+initial_capital = 100000
+
+[costs]
+commission_per_side = 2.50   # $ per contract per side; set to your broker's all-in rate
+slippage_ticks = 1           # on market and stop fills
+
+[strategy]
+class = "strategies.example_breakout:SimpleBreakout"
+
+[strategy.params]
+lookback = 20
+reward_r = 2.0
+
+# Optional: try every combination of these values and rank them (sweep.csv).
+# [sweep]
+# lookback = [10, 20, 40]
+# reward_r = [1.5, 2.0, 3.0]
+
+[output]
+dir = "results/example_breakout"
