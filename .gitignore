@@ -5,8 +5,8 @@ __pycache__/
 .venv/
 venv/
 # downloaded market data and run outputs never go in git
-data/
-results/
+/data/
+/results/
 .env
 *.dbn
 *.dbn.zst
