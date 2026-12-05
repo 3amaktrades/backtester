@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+# downloaded market data and run outputs never go in git
+data/
+results/
+.env
+*.dbn
+*.dbn.zst
