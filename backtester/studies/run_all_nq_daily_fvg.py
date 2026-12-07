@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from backtester.studies import (
-    daily_fvg_entries, daily_fvg_first_reaction, daily_fvg_first_touch, daily_fvg_reaction,
+    daily_fvg_entries, daily_fvg_first_reaction, daily_fvg_ict_combos_breakdowns, daily_fvg_ict_models, daily_fvg_first_touch, daily_fvg_reaction,
     daily_fvg_ifvg, daily_fvg_ifvg_stops, daily_fvg_stops_targets, daily_fvg_timing_liquidity, daily_fvg_touch_reaction,
 )
 
@@ -34,6 +34,9 @@ daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first
 | test2_ifvg | Test 2 | Wait for a 1/3/5/15-minute inversion (IFVG) after the tap; models A/B/C/D with the same stop/target grid, compared to Test 1; trades given up per model |
 | test2b_ifvg_stop_at_inversion | Test 2 rerun | 1m/3m/5m only, stop at the inverted FVG or the inversion swing (with buffers), vs the far-edge stop; results in $ and in R |
 | test2.3_2.4_timing_liquidity | 2.3 + 2.4 | Confirmation windows (5-120 min, end of session, 24h) and liquidity targets (previous day, session, opposing daily FVG, daily swing) with the swing stop |
+| test3_ict_models | Test 3 | 22 ICT entry models (exact rules in MODEL_DEFINITIONS.md) on 1m/3m/5m/15m after the tap, swing stop +5/+10, 2R/3R/session-liquidity targets; signal status per setup; all trades |
+| test3_ict_models/combinations | Test 3 combos | Pairs of the best models: "A then B" (both must agree) and "A or B" (first one), same exits |
+| section4_breakdowns | Section 4 | Statistics (not filters) for Test 1, the Test 2 benchmark, the best Test 3 models and the best combo: direction, gap size, gap age, entry depth, weekday, month, year, session, hour, RTH vs overnight tap, volatility, trend, news days. trades_with_features.csv has every trade with its labels |
 
 Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 """
@@ -42,7 +45,7 @@ Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 def main() -> None:
     for mod in (daily_fvg_first_touch, daily_fvg_touch_reaction, daily_fvg_reaction,
                 daily_fvg_first_reaction, daily_fvg_entries, daily_fvg_stops_targets, daily_fvg_ifvg, daily_fvg_ifvg_stops,
-                daily_fvg_timing_liquidity):
+                daily_fvg_timing_liquidity, daily_fvg_ict_models, daily_fvg_ict_combos_breakdowns):
         print("running", mod.__name__)
         mod.run()
     ROOT.mkdir(parents=True, exist_ok=True)

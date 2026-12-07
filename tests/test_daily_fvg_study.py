@@ -53,3 +53,21 @@ def test_reaction_scan_measures_depth_before_reaction():
     assert rb == 4 and deepest == 90 and not amb
     rb, deepest, _ = _scan_reaction(L, H, 1, 4, 100)
     assert rb is None and deepest == 90
+
+
+def test_ict_models_fvg_mss_on_synthetic_bars():
+    import numpy as np
+    from backtester.studies.daily_fvg_ict_models import signals_for_slice
+    # bars before the tap make a swing high at index 2; tap at 4 runs down to the low at 5,
+    # then a bullish FVG (low[8] > high[6]) and a close above the swing high (MSS) at 8.
+    H = np.array([105, 106, 110, 107, 104, 101, 103, 106, 112, 113], float)
+    L = np.array([100, 101, 105, 103, 99, 95, 98, 102, 107, 109], float)
+    O = np.array([101, 102, 109, 106, 103, 100, 99, 103, 107, 110], float)
+    C = np.array([104, 105, 106, 104, 100, 98, 102, 105, 111, 112], float)
+    mod = np.arange(len(H)) + 1000
+    sig = signals_for_slice(O, H, L, C, p0=4, pend=9, mod=mod)
+    assert sig["MSS"][0] == 8 and sig["MSS"][1] == "market"
+    k, kind, price, _ = sig["FVG"]
+    assert kind == "limit" and price == L[k] and L[k] > H[k - 2] and k > 4
+    # no signal may be dated at or before the tap bar
+    assert all(v[0] > 4 for v in sig.values())
