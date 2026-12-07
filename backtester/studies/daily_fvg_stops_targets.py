@@ -153,19 +153,25 @@ def simulate(adj, raw, fills: pd.DataFrame, stops=None, targets=None) -> pd.Data
                     if not np.isfinite(T) or T < E + MIN_LIQ_DIST:
                         continue
                 ti = int(np.searchsorted(cmax, T + TICK, side="left"))  # first j with cmax >= T + tick
+                amb = False
                 if si < n and si <= ti:
                     j = si
                     exit_px = min(S, Os[j]) - STOP_SLIP_PTS if j > 0 else S - STOP_SLIP_PTS
                     outcome = "stop"
+                    amb = bool(H[f + j] >= T + TICK)    # target also traded in the stop minute: order unknown
                 elif ti < n:
                     j, exit_px, outcome = ti, T, "target"
                 else:
                     j, exit_px, outcome = n - 1, C[f + n - 1], "time"
                 rolls = int(inst[f + j] != inst[f])
                 pnl = exit_px - E - RT_COST_PTS - rolls * ROLL_COST_PTS
-                rows.append((fr.fvg_id, fr.level, sname, tname, outcome, dist, pnl, t_ns[f], t_ns[f + j]))
+                mae = E - cmin[j]                       # drawdown: worst move against the entry
+                mfe = max(cmax[j] - E, 0.0)             # run: best move in favour (after the fill minute)
+                rows.append((fr.fvg_id, fr.level, sname, tname, outcome, dist, pnl, t_ns[f], t_ns[f + j],
+                             mae, mfe, amb))
     out = pd.DataFrame(rows, columns=["fvg_id", "entry", "stop", "target", "outcome", "stop_dist_pts",
-                                      "pnl_pts", "entry_ns", "exit_ns"])
+                                      "pnl_pts", "entry_ns", "exit_ns", "drawdown_pts", "run_pts",
+                                      "same_minute_stop_and_target"])
     out["entry_time"] = pd.to_datetime(out.entry_ns, utc=True).dt.tz_convert("America/New_York").dt.tz_localize(None)
     out["exit_time"] = pd.to_datetime(out.exit_ns, utc=True).dt.tz_convert("America/New_York").dt.tz_localize(None)
     out["pnl_usd"] = out.pnl_pts * POINT_VALUE

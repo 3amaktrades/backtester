@@ -71,3 +71,15 @@ def test_ict_models_fvg_mss_on_synthetic_bars():
     assert kind == "limit" and price == L[k] and L[k] > H[k - 2] and k > 4
     # no signal may be dated at or before the tap bar
     assert all(v[0] > 4 for v in sig.values())
+
+
+def test_final_report_helpers():
+    import numpy as np
+    import pandas as pd
+    from backtester.studies.daily_fvg_final_reports import deflated_sharpe, one_position, _streaks
+    assert _streaks([1, 1, -1, -1, -1, 0, 1]) == (2, 3)
+    # same Sharpe looks worse when it is the best of many trials
+    assert deflated_sharpe(0.2, 200, 0.0, 3.0, 0.01, 10) > deflated_sharpe(0.2, 200, 0.0, 3.0, 0.01, 1000)
+    t = pd.DataFrame({"entry_time": pd.to_datetime(["2024-01-01 10:00", "2024-01-01 11:00", "2024-01-02 10:00"]),
+                      "exit_time": pd.to_datetime(["2024-01-01 12:00", "2024-01-01 13:00", "2024-01-02 11:00"])})
+    assert len(one_position(t)) == 2       # the 11:00 trade overlaps the open 10:00 trade
