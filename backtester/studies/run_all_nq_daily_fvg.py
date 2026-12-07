@@ -12,7 +12,7 @@ from pathlib import Path
 
 from backtester.studies import (
     daily_fvg_entries, daily_fvg_first_reaction, daily_fvg_first_touch, daily_fvg_reaction,
-    daily_fvg_ifvg, daily_fvg_ifvg_stops, daily_fvg_stops_targets, daily_fvg_touch_reaction,
+    daily_fvg_ifvg, daily_fvg_ifvg_stops, daily_fvg_stops_targets, daily_fvg_timing_liquidity, daily_fvg_touch_reaction,
 )
 
 ROOT = Path("results/nq_daily_fvg")
@@ -33,6 +33,7 @@ daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first
 | 1.4_1.5_stops_targets | 1.4 + 1.5 | Every entry x stop x target combo with costs: win rate, expectancy, profit factor, account drawdown, train/test and year-by-year. all_trades.parquet has every simulated trade |
 | test2_ifvg | Test 2 | Wait for a 1/3/5/15-minute inversion (IFVG) after the tap; models A/B/C/D with the same stop/target grid, compared to Test 1; trades given up per model |
 | test2b_ifvg_stop_at_inversion | Test 2 rerun | 1m/3m/5m only, stop at the inverted FVG or the inversion swing (with buffers), vs the far-edge stop; results in $ and in R |
+| test2.3_2.4_timing_liquidity | 2.3 + 2.4 | Confirmation windows (5-120 min, end of session, 24h) and liquidity targets (previous day, session, opposing daily FVG, daily swing) with the swing stop |
 
 Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 """
@@ -40,7 +41,8 @@ Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 
 def main() -> None:
     for mod in (daily_fvg_first_touch, daily_fvg_touch_reaction, daily_fvg_reaction,
-                daily_fvg_first_reaction, daily_fvg_entries, daily_fvg_stops_targets, daily_fvg_ifvg, daily_fvg_ifvg_stops):
+                daily_fvg_first_reaction, daily_fvg_entries, daily_fvg_stops_targets, daily_fvg_ifvg, daily_fvg_ifvg_stops,
+                daily_fvg_timing_liquidity):
         print("running", mod.__name__)
         mod.run()
     ROOT.mkdir(parents=True, exist_ok=True)

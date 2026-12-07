@@ -86,7 +86,10 @@ def find_inversion(B: dict, sgn: int, t0: int, wend: int, lb_start: int):
     return best[0], best[2], best[3]
 
 
-def build_entries(adj, daily, touches, tfs=TFS, multi=MULTI) -> tuple[pd.DataFrame, pd.DataFrame]:
+def build_entries(adj, daily, touches, tfs=TFS, multi=MULTI, conf_min=None, block_end=None,
+                  ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """conf_min: max minutes from the tap to the inverting candle's close (None = WAIT_MIN,
+    "eos" = end of the session the tap happened in, needs block_end)."""
     o, h, l = adj["open"].to_numpy(), adj["high"].to_numpy(), adj["low"].to_numpy()
     t_ns = adj.index.asi8
     n = len(adj)
@@ -109,7 +112,14 @@ def build_entries(adj, daily, touches, tfs=TFS, multi=MULTI) -> tuple[pd.DataFra
         lb_start = int(np.searchsorted(t_ns, t_ns[t0] - LOOKBACK_MIN * 60_000_000_000))
         base = {"fvg_id": r.fvg_id, "direction": r.direction, "sgn": sgn, "touch_session": r.touch_session,
                 "cap": cap, "far": far, "atr": atr[day_pos[r.formation_date]], "size_pts": r.size_pts}
+        if conf_min is None:
+            conf_end = wend
+        elif conf_min == "eos":
+            conf_end = min(int(block_end[t0]), wend)
+        else:
+            conf_end = min(int(np.searchsorted(t_ns, t_ns[t0] + conf_min * 60_000_000_000)) - 1, wend)
         invs = {m: find_inversion(bars[m], sgn, t0, wend, lb_start) for m in tfs}
+        invs = {m: (v if v is not None and v[0] <= conf_end else None) for m, v in invs.items()}
 
         def add(model, res, f=None, px=None, why=None):
             status.append({"fvg_id": r.fvg_id, "direction": r.direction, "touch_session": r.touch_session,

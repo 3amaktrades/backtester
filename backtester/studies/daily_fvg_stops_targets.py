@@ -40,6 +40,7 @@ RT_COST_PTS = 2 * COMMISSION_SIDE / POINT_VALUE
 STOP_SLIP_PTS = 1 * TICK
 ROLL_COST_PTS = RT_COST_PTS + TICK
 CANCEL = 25.0
+MIN_LIQ_DIST = 10.0   # a liquidity target must be at least this far beyond the entry
 CAP_DAYS = 20
 TRAIN_END = pd.Timestamp("2025-01-01")  # train = 2021-12..2024, test = 2025-2026
 
@@ -143,7 +144,14 @@ def simulate(adj, raw, fills: pd.DataFrame, stops=None, targets=None) -> pd.Data
             S = E - dist
             si = int(np.searchsorted(-cmin, -S, side="left"))     # first j with cmin <= S
             for tname, tkind, tv in targets:
-                T = E + (tv if tkind == "fixed" else tv * dist)
+                if tkind == "fixed":
+                    T = E + tv
+                elif tkind == "r":
+                    T = E + tv * dist
+                else:                    # "col": a per-trade price level stored on the fill row
+                    T = getattr(fr, tv)
+                    if not np.isfinite(T) or T < E + MIN_LIQ_DIST:
+                        continue
                 ti = int(np.searchsorted(cmax, T + TICK, side="left"))  # first j with cmax >= T + tick
                 if si < n and si <= ti:
                     j = si
