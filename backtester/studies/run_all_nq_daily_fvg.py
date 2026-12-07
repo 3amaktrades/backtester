@@ -12,7 +12,7 @@ from pathlib import Path
 
 from backtester.studies import (
     daily_fvg_entries, daily_fvg_first_reaction, daily_fvg_first_touch, daily_fvg_reaction,
-    daily_fvg_touch_reaction,
+    daily_fvg_stops_targets, daily_fvg_touch_reaction,
 )
 
 ROOT = Path("results/nq_daily_fvg")
@@ -30,6 +30,7 @@ daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first
 | 1.2_price_reaction | 1.2 | Run and drawdown from the touch price over 5m to 24h windows, end of session, before the far edge breaks; 10-300 pt thresholds |
 | first_reaction_and_frequency | focus request | The first reaction leg off the tap (run, drawdown, timing) and setups per week / month / quarter |
 | 1.3_entries | 1.3 | Limit entries from the gap edge to 100% deep: fill rate, missed trades, run and drawdown from each entry |
+| 1.4_1.5_stops_targets | 1.4 + 1.5 | Every entry x stop x target combo with costs: win rate, expectancy, profit factor, account drawdown, train/test and year-by-year. all_trades.parquet has every simulated trade |
 
 Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 """
@@ -37,7 +38,7 @@ Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 
 def main() -> None:
     for mod in (daily_fvg_first_touch, daily_fvg_touch_reaction, daily_fvg_reaction,
-                daily_fvg_first_reaction, daily_fvg_entries):
+                daily_fvg_first_reaction, daily_fvg_entries, daily_fvg_stops_targets):
         print("running", mod.__name__)
         mod.run()
     ROOT.mkdir(parents=True, exist_ok=True)
