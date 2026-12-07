@@ -95,6 +95,12 @@ def first_touch(raw: pd.DataFrame, adj: pd.DataFrame, offset: pd.Series,
     n_days = len(daily)
     n = len(adj)
     small_day = daily["n_bars"].to_numpy() < 1000  # holiday / early-close sessions
+    # per-bar session id; a new "block" starts whenever the session or trading day changes
+    sess_id = np.full(n, -1)
+    for j, (_, s0, e0) in enumerate(SESSIONS):
+        sess_id[(mod >= s0) & (mod < e0)] = j
+    block = np.r_[0, np.cumsum((sess_id[1:] != sess_id[:-1]) | (tday[1:] != tday[:-1]))]
+    block_end = np.r_[np.flatnonzero(np.diff(block)), n - 1][block]  # last bar index of each bar's block
 
     recs = []
     for r in fvgs.itertuples(index=False):
@@ -166,6 +172,14 @@ def first_touch(raw: pd.DataFrame, adj: pd.DataFrame, offset: pd.Series,
             close_pos = "beyond_far_edge" if cl > top else ("inside" if cl >= bot else "outside_respected")
             ce_hit = np.flatnonzero(h[seg] >= ce)
             ff_hit = np.flatnonzero(h[seg] >= top)
+        sseg = slice(ti, block_end[ti] + 1)  # touch bar to end of the session it happened in
+        if bull:
+            s_worst = l[sseg].min()
+            s_pen_pts = top - s_worst
+        else:
+            s_worst = h[sseg].max()
+            s_pen_pts = s_worst - bot
+        pen_pts = pen * size
         t_ny = ny[ti]
         rec.update({
             "touched": True,
@@ -179,7 +193,12 @@ def first_touch(raw: pd.DataFrame, adj: pd.DataFrame, offset: pd.Series,
             "touch_on_day_open_bar": bool(is_day_open_bar),
             "touch_bar_open_vs_gap": open_pos,
             "touch_price": touch_price,
+            "calendar_days_to_touch": (idx_utc[ti] - rec["confirmed_at_utc"]).total_seconds() / 86400,
+            "touchday_max_penetration_pts": pen_pts,
             "touchday_max_penetration_pct": pen * 100,
+            "touchday_invalidated_close": bool(close_pos == "beyond_far_edge"),
+            "session_max_penetration_pts": s_pen_pts,
+            "session_max_penetration_pct": s_pen_pts / size * 100 if size > 0 else np.nan,
             "touchday_reached_ce": bool(reached_ce),
             "touchday_full_fill": bool(full),
             "touchday_minutes_to_ce": int(ce_hit[0]) if len(ce_hit) else np.nan,
@@ -280,6 +299,47 @@ def summarize(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
                      "touchday_close_respected_pct": _pct(gt["touchday_close_vs_gap"].eq("outside_respected")),
                      "touchday_full_fill_pct": _pct(gt["touchday_full_fill"])})
     out["by_year"] = pd.DataFrame(rows)
+
+    # 1.1 penetration stats, for two windows: rest of touch day and rest of touch session
+    def pen_block(g: pd.DataFrame, win: str) -> dict:
+        raw_pts, pct = g[f"{win}_max_penetration_pts"], g[f"{win}_max_penetration_pct"]
+        pts = np.minimum(raw_pts, g["size_pts"])      # depth INTO the gap, capped at its size
+        pct_in = pct.clip(upper=100)                    # 0-100%
+        over = (raw_pts - g["size_pts"]).clip(lower=0)  # points beyond the far edge
+        d = {"n_touched": len(g)}
+        for name, x in (("pts", pts), ("pct", pct_in)):
+            d.update({f"avg_{name}": round(x.mean(), 1), f"median_{name}": round(x.median(), 1),
+                      f"min_{name}": round(x.min(), 1), f"max_{name}": round(x.max(), 1)})
+        thr = over[pct > 100 + 1e-9]
+        d["avg_pts_beyond_far_edge_when_through"] = round(thr.mean(), 1) if len(thr) else np.nan
+        d["median_pts_beyond_far_edge_when_through"] = round(thr.median(), 1) if len(thr) else np.nan
+        for lvl in (25, 50, 75, 100):
+            d[f"reached_{lvl}pct"] = _pct(pct >= lvl - 1e-9)
+        d["completely_penetrated_pct"] = _pct(pct > 100 + 1e-9)  # traded beyond the far edge
+        if win == "touchday":
+            d["invalidated_daily_close_pct"] = _pct(g["touchday_invalidated_close"])
+        return d
+
+    rows = []
+    for win in ("touchday", "session"):
+        for d in ("all", "bullish", "bearish"):
+            g = t if d == "all" else t[t.direction == d]
+            rows.append({"window": win, "direction": d, "session": "all", **pen_block(g, win)})
+            for s in SESSION_ORDER:
+                gs = g[g.touch_session == s]
+                if len(gs):
+                    rows.append({"window": win, "direction": d, "session": s, **pen_block(gs, win)})
+    out["penetration"] = pd.DataFrame(rows)
+
+    # time from confirmation (candle 3 close) to first touch
+    rows = []
+    for d in ("all", "bullish", "bearish"):
+        g = t if d == "all" else t[t.direction == d]
+        for col in ("trading_days_to_touch", "calendar_days_to_touch", "hours_to_touch"):
+            x = g[col]
+            rows.append({"direction": d, "measure": col, "avg": round(x.mean(), 1), "median": round(x.median(), 1),
+                         "min": round(x.min(), 2), "max": round(x.max(), 1)})
+    out["time_to_touch"] = pd.DataFrame(rows)
     return out
 
 
@@ -301,6 +361,14 @@ DEFINITIONS = """## Definitions
   MFE = furthest move away from the gap measured from the near edge, MAE = furthest move into/through
   it from the near edge. They are the day's extremes after the touch and are NOT ordered in time,
   so they are descriptive only, not a trade result.
+- Penetration (section 1.1) is measured in two windows from the first-touch bar: to the end of the
+  touch day (primary) and to the end of the session the touch happened in. Points = deepest price
+  inside/through the gap minus the near edge. % = points / gap size; >100% means it went past the far
+  edge. In the summary tables pts/% are capped at the gap size (depth INTO the gap); the overshoot past
+  the far edge is reported separately. The per-FVG file keeps the uncapped numbers. Mitigation levels (25/50/75/100%) and penetration stats are over touched gaps only.
+- Completely penetrated = traded beyond the far edge. Invalidated = the touch day CLOSED beyond the
+  far edge.
+- Time to touch is measured from candle 3's close (17:00 New York) to the first-touch bar.
 - No commissions or slippage apply here: this is a descriptive study, not a trade test.
 
 """
