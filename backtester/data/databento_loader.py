@@ -13,6 +13,7 @@ Typical use (from a terminal):
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
@@ -27,6 +28,22 @@ DEFAULT_DIR = Path("data")
 
 class CostNotApproved(RuntimeError):
     pass
+
+
+def _retry(fn, *, attempts: int = 5, wait: float = 2.0):
+    """Call fn(), retrying dropped connections with backoff (2s, 4s, 8s, ...)."""
+    for i in range(attempts):
+        try:
+            return fn()
+        except (ConnectionError, OSError, TimeoutError) as e:
+            err = e
+        except Exception as e:  # requests/databento wrap resets in their own types
+            if "connection" not in f"{type(e).__name__} {e}".lower():
+                raise
+            err = e
+        if i < attempts - 1:
+            time.sleep(wait * 2 ** i)
+    raise err
 
 
 def continuous_symbol(root: str, roll: str = "v", rank: int = 0) -> str:
@@ -76,10 +93,10 @@ class DownloadRequest:
 def estimate_cost(req: DownloadRequest, client=None) -> float:
     """Free quote from Databento, in USD, for the whole request."""
     client = client or _client()
-    return float(client.metadata.get_cost(
+    return float(_retry(lambda: client.metadata.get_cost(
         dataset=DATASET, symbols=req.db_symbols, schema=req.schema,
         stype_in="continuous", start=req.start, end=req.end,
-    ))
+    )))
 
 
 def download(
@@ -103,17 +120,21 @@ def download(
     if not todo:
         return dirs
     client = client or _client()
+    # One quote per symbol over the span of its missing months (fewer API calls).
     cost = 0.0
-    for s, a, b in todo:
-        cost += estimate_cost(DownloadRequest([s], req.schema, str(a.date()), str(b.date()), req.roll), client)
+    for s in req.symbols:
+        mine = [(a, b) for t, a, b in todo if t == s]
+        if mine:
+            cost += estimate_cost(DownloadRequest(
+                [s], req.schema, str(mine[0][0].date()), str(mine[-1][1].date()), req.roll), client)
     approved = cost == 0.0 or (max_cost is not None and cost <= max_cost) or (confirm is not None and confirm(cost))
     if not approved:
         raise CostNotApproved(f"Databento quote is ${cost:,.2f}; not approved, nothing downloaded.")
     for s, a, b in todo:
-        store = client.timeseries.get_range(
+        store = _retry(lambda: client.timeseries.get_range(
             dataset=DATASET, symbols=[continuous_symbol(s, req.roll)], schema=req.schema,
             stype_in="continuous", start=str(a.date()), end=str(b.date()),
-        )
+        ))
         df = store.to_df()
         path = req.chunk_path(s, a, b, base_dir)
         if df.empty:

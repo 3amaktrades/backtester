@@ -51,14 +51,14 @@ def test_declined_confirmation(tmp_path):
     asked = []
     with pytest.raises(dl.CostNotApproved):
         dl.download(req(), client=c, base_dir=tmp_path, confirm=lambda cost: asked.append(cost) or False)
-    assert asked == [6.0] and c.downloads == 0   # 2 months x $3
+    assert asked == [3.0] and c.downloads == 0   # one quote for the whole span
 
 
 def test_max_cost_cap(tmp_path):
     c = FakeClient(3.0)
     with pytest.raises(dl.CostNotApproved):
-        dl.download(req(), client=c, base_dir=tmp_path, max_cost=5.0)
-    dirs = dl.download(req(), client=c, base_dir=tmp_path, max_cost=6.0)
+        dl.download(req(), client=c, base_dir=tmp_path, max_cost=2.0)
+    dirs = dl.download(req(), client=c, base_dir=tmp_path, max_cost=3.0)
     assert c.downloads == 2
     bars = load_bars(dirs["NQ"])
     assert len(bars) == 10 and "instrument_id" in bars.columns
@@ -66,6 +66,22 @@ def test_max_cost_cap(tmp_path):
     c2 = FakeClient(1000.0)
     dl.download(req(), client=c2, base_dir=tmp_path)
     assert c2.downloads == 0
+
+
+def test_retries_dropped_connection(tmp_path, monkeypatch):
+    monkeypatch.setattr(dl.time, "sleep", lambda s: None)
+    c = FakeClient(3.0)
+    real = c.timeseries.get_range
+    fails = [ConnectionResetError("reset"), ConnectionResetError("reset")]
+
+    def flaky(**kw):
+        if fails:
+            raise fails.pop()
+        return real(**kw)
+
+    c.timeseries.get_range = flaky
+    dl.download(req(), client=c, base_dir=tmp_path, max_cost=3.0)
+    assert c.downloads == 2
 
 
 def test_missing_key_message(monkeypatch):
