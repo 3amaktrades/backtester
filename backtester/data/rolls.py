@@ -39,3 +39,27 @@ def roll_table(bars: pd.DataFrame) -> pd.DataFrame:
             "new_open": bars["open"].iat[i + 1],
         })
     return pd.DataFrame(rows)
+
+
+def back_adjust(bars: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Additively back-adjust an unadjusted continuous series.
+
+    At each roll the jump is estimated as (first open of the new contract) -
+    (last close of the old contract). Databento's volume roll switches at
+    00:00 UTC, in the middle of the Globex session, so the two bars are one
+    minute apart and the estimate is good to a few points. Every bar before a
+    roll is shifted by the sum of all later jumps, so the newest contract keeps
+    its real prices. Gap sizes and distances are unchanged by the shift.
+
+    Returns (adjusted bars, per-bar offset). Native price = adjusted - offset.
+    """
+    mask = roll_boundaries(bars)
+    jumps = np.zeros(len(bars))
+    idx = np.flatnonzero(mask)
+    jumps[idx] = bars["open"].to_numpy()[idx + 1] - bars["close"].to_numpy()[idx]
+    # offset for bar i = sum of jumps at boundaries j >= i
+    offset = np.cumsum(jumps[::-1])[::-1]
+    out = bars.copy()
+    for c in ("open", "high", "low", "close"):
+        out[c] = out[c].to_numpy() + offset
+    return out, pd.Series(offset, index=bars.index, name="adj_offset")
