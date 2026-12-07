@@ -42,3 +42,14 @@ def test_touch_search_starts_after_candle3_closes():
     assert len(f) == 1 and f.direction.iat[0] == "bullish"
     out = first_touch(raw, adj, off, daily, f)
     assert out.touched.iat[0] and out.trading_days_to_touch.iat[0] == 1
+
+
+def test_reaction_scan_measures_depth_before_reaction():
+    from backtester.studies.daily_fvg_touch_reaction import _scan_reaction
+    # gap top at 100: tap to 98, dip to 90, then bounce to 141 (+51 from 90)
+    L = np.array([110, 98, 90, 95, 100], dtype=float)
+    H = np.array([112, 105, 99, 120, 141], dtype=float)
+    rb, deepest, amb = _scan_reaction(L, H, 1, 4, 50)
+    assert rb == 4 and deepest == 90 and not amb
+    rb, deepest, _ = _scan_reaction(L, H, 1, 4, 100)
+    assert rb is None and deepest == 90
