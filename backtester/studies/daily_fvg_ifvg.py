@@ -86,14 +86,14 @@ def find_inversion(B: dict, sgn: int, t0: int, wend: int, lb_start: int):
     return best[0], best[2], best[3]
 
 
-def build_entries(adj, daily, touches) -> tuple[pd.DataFrame, pd.DataFrame]:
+def build_entries(adj, daily, touches, tfs=TFS, multi=MULTI) -> tuple[pd.DataFrame, pd.DataFrame]:
     o, h, l = adj["open"].to_numpy(), adj["high"].to_numpy(), adj["low"].to_numpy()
     t_ns = adj.index.asi8
     n = len(adj)
     day_first_i, day_last_i = daily["first_i"].to_numpy(), daily["last_i"].to_numpy()
     atr = st.daily_atr(daily)
     day_pos = {d.date(): i for i, d in enumerate(daily.index)}
-    bars = {m: ltf_bars(adj, m) for m in TFS}
+    bars = {m: ltf_bars(adj, m) for m in tfs}
     fills, status = [], []
     for r in touches[touches.touched].itertuples(index=False):
         t0 = int(adj.index.searchsorted(pd.Timestamp(r.touch_time_utc)))
@@ -109,14 +109,18 @@ def build_entries(adj, daily, touches) -> tuple[pd.DataFrame, pd.DataFrame]:
         lb_start = int(np.searchsorted(t_ns, t_ns[t0] - LOOKBACK_MIN * 60_000_000_000))
         base = {"fvg_id": r.fvg_id, "direction": r.direction, "sgn": sgn, "touch_session": r.touch_session,
                 "cap": cap, "far": far, "atr": atr[day_pos[r.formation_date]], "size_pts": r.size_pts}
-        invs = {m: find_inversion(bars[m], sgn, t0, wend, lb_start) for m in TFS}
+        invs = {m: find_inversion(bars[m], sgn, t0, wend, lb_start) for m in tfs}
 
         def add(model, res, f=None, px=None, why=None):
             status.append({"fvg_id": r.fvg_id, "direction": r.direction, "touch_session": r.touch_session,
                            "model": model, "traded": f is not None, "reason": why or "filled"})
             if f is not None:
+                cb_, top_, bot_ = res
                 fills.append({**base, "level": model, "fill_bar": f, "entry": px,
-                              "minutes_tap_to_entry": (t_ns[f] - t_ns[t0]) / 60e9})
+                              "minutes_tap_to_entry": (t_ns[f] - t_ns[t0]) / 60e9,
+                              # bullish-frame levels for inversion-based stops
+                              "ifvg_top": top_, "ifvg_bot": bot_,
+                              "swing": float(L[t0:cb_ + 1].min())})
 
         def market(after_close):
             f = after_close + 1
@@ -132,7 +136,7 @@ def build_entries(adj, daily, touches) -> tuple[pd.DataFrame, pd.DataFrame]:
             f = s + int(np.argmax(hit))
             return f, min(price, O[f])
 
-        for m in TFS:
+        for m in tfs:
             res = invs[m]
             if res is None:
                 for mod in "ABC":
@@ -146,7 +150,7 @@ def build_entries(adj, daily, touches) -> tuple[pd.DataFrame, pd.DataFrame]:
             f, px = limit(cb, (top + bot) / 2)
             add(f"C_{m}m", res, f, px, None if f is not None else "no_retest")
 
-        for combo in MULTI:
+        for combo in multi:
             name = "+".join(f"{m}m" for m in combo)
             if any(invs[m] is None for m in combo):
                 add(f"D_A_{name}", None, why="no_inversion")
@@ -154,10 +158,11 @@ def build_entries(adj, daily, touches) -> tuple[pd.DataFrame, pd.DataFrame]:
                 continue
             trig = max(invs[m][0] for m in combo)
             f, px = market(trig)
-            add(f"D_A_{name}", None, f, px, None if f is not None else "too_late")
             hi_tf = max(combo)
+            dres = (trig, invs[hi_tf][1], invs[hi_tf][2])
+            add(f"D_A_{name}", dres, f, px, None if f is not None else "too_late")
             f, px = limit(trig, invs[hi_tf][1])
-            add(f"D_B_{name}", None, f, px, None if f is not None else "no_retest")
+            add(f"D_B_{name}", dres, f, px, None if f is not None else "no_retest")
     return pd.DataFrame(fills), pd.DataFrame(status)
 
 

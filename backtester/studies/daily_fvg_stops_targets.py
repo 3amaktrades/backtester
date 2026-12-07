@@ -109,12 +109,13 @@ def find_fills(adj, daily, touches):
     return pd.DataFrame(fills), missed
 
 
-def simulate(adj, raw, fills: pd.DataFrame) -> pd.DataFrame:
+def simulate(adj, raw, fills: pd.DataFrame, stops=None, targets=None) -> pd.DataFrame:
     o, h, l, c = (adj[x].to_numpy() for x in ("open", "high", "low", "close"))
     inst = raw["instrument_id"].to_numpy()
     t_ns = adj.index.asi8
     ny = adj.index.tz_convert("America/New_York")
-    stops, targets = stop_specs(), target_specs()
+    stops = stops or stop_specs()
+    targets = targets or target_specs()
     rows = []
     for fr in fills.itertuples(index=False):
         f, cap, E, sgn = fr.fill_bar, fr.cap, fr.entry, fr.sgn
@@ -125,7 +126,18 @@ def simulate(adj, raw, fills: pd.DataFrame) -> pd.DataFrame:
         cmax = np.maximum.accumulate(Hs)                # for target search
         n = len(Ls)
         for sname, skind, sv in stops:
-            dist = sv if skind == "fixed" else ((E - fr.far + sv) if skind == "far" else sv * fr.atr)
+            if skind == "fixed":
+                dist = sv
+            elif skind == "far":
+                dist = E - fr.far + sv
+            elif skind == "atr":
+                dist = sv * fr.atr
+            elif skind == "ifvg":       # beyond the inverted lower-timeframe FVG
+                dist = E - fr.ifvg_bot + sv
+            elif skind == "swing":      # beyond the extreme from the tap to the inversion candle
+                dist = E - fr.swing + sv
+            else:
+                raise ValueError(skind)
             if not np.isfinite(dist) or dist <= 0:
                 continue
             S = E - dist
