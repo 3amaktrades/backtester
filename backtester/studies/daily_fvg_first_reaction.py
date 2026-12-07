@@ -10,7 +10,7 @@ First reaction leg (per tapped FVG):
            (b) BREACH: price trades beyond the gap's far edge, or
            (c) a 20-trading-day cap.
   run    = furthest move in the gap's direction from the touch price during the leg.
-  heat   = furthest move against the touch price during the leg (into/through the gap).
+  drawdown   = furthest move against the touch price during the leg (into/through the gap).
 
 Bar-order rule: favourable moves count from the bar after the tap bar; adverse
 moves include the tap bar. On the bar that ends the leg, only its adverse side
@@ -71,24 +71,24 @@ def first_reaction(adj: pd.DataFrame, daily: pd.DataFrame, touches: pd.DataFrame
             reason = "breach"
         fav = Hf[1:end] if (ends and end > 0) else Hf[1:end + 1]   # exclude ending bar's favourable side
         run = max(float(fav.max()) - P, 0.0) if len(fav) else 0.0
-        heat = max(P - float(Ls[:end + 1].min()), 0.0)
-        # time to each threshold within the leg, and heat taken before it
+        drawdown = max(P - float(Ls[:end + 1].min()), 0.0)
+        # time to each threshold within the leg, and drawdown taken before it
         rec = {"fvg_id": r.fvg_id, "direction": r.direction, "touch_session": r.touch_session,
                "touch_time_ny": r.touch_time_ny, "touch_date": r.touch_trading_date, "size_pts": r.size_pts,
                "touch_price_native": r.touch_price - (r.top - r.native_top),
-               "end_reason": reason, "run_pts": run, "heat_pts": heat,
+               "end_reason": reason, "run_pts": run, "drawdown_pts": drawdown,
                "run_pct_of_gap": run / r.size_pts * 100 if r.size_pts > 0 else np.nan,
                "leg_minutes": (t_ns[t0 + end] - t_ns[t0]) / 60e9}
         if len(fav):
             peak = 1 + int(np.argmax(fav))
             rec["minutes_to_peak"] = (t_ns[t0 + peak] - t_ns[t0]) / 60e9
-            rec["heat_before_peak_pts"] = max(P - float(Ls[:peak + 1].min()), 0.0)
+            rec["drawdown_before_peak_pts"] = max(P - float(Ls[:peak + 1].min()), 0.0)
         for X in THRESHOLDS:
             hit = fav >= P + X
             if hit.any():
                 j = 1 + int(np.argmax(hit))
                 rec[f"min_to_{X}"] = (t_ns[t0 + j] - t_ns[t0]) / 60e9
-                rec[f"heat_before_{X}"] = max(P - float(Ls[:j + 1].min()), 0.0)
+                rec[f"drawdown_before_{X}"] = max(P - float(Ls[:j + 1].min()), 0.0)
         rows.append(rec)
     return pd.DataFrame(rows)
 
@@ -116,10 +116,10 @@ def summarize(fr: pd.DataFrame, touches: pd.DataFrame) -> dict[str, pd.DataFrame
                      "run_avg": round(g.run_pts.mean(), 1), "run_median": _q(g.run_pts, .5),
                      "run_p25": _q(g.run_pts, .25), "run_p75": _q(g.run_pts, .75),
                      "run_min": round(g.run_pts.min(), 1), "run_max": round(g.run_pts.max(), 1),
-                     "heat_avg": round(g.heat_pts.mean(), 1), "heat_median": _q(g.heat_pts, .5),
-                     "heat_p75": _q(g.heat_pts, .75), "heat_p90": _q(g.heat_pts, .9),
-                     "heat_min": round(g.heat_pts.min(), 1), "heat_max": round(g.heat_pts.max(), 1),
-                     "run_over_heat_median": round((g.run_pts / g.heat_pts.clip(lower=1)).median(), 2),
+                     "drawdown_avg": round(g.drawdown_pts.mean(), 1), "drawdown_median": _q(g.drawdown_pts, .5),
+                     "drawdown_p75": _q(g.drawdown_pts, .75), "drawdown_p90": _q(g.drawdown_pts, .9),
+                     "drawdown_min": round(g.drawdown_pts.min(), 1), "drawdown_max": round(g.drawdown_pts.max(), 1),
+                     "run_over_drawdown_median": round((g.run_pts / g.drawdown_pts.clip(lower=1)).median(), 2),
                      "median_minutes_to_peak": _q(g.minutes_to_peak, .5),
                      "median_leg_minutes": _q(g.leg_minutes, .5),
                      "ended_by_retest_pct": round(100 * g.end_reason.eq("retest").mean(), 1),
@@ -143,24 +143,24 @@ def summarize(fr: pd.DataFrame, touches: pd.DataFrame) -> dict[str, pd.DataFrame
                          "reached_pct": round(100 * len(hit) / len(g), 1) if len(g) else np.nan,
                          "median_minutes": _q(hit[f"min_to_{X}"], .5) if len(hit) else np.nan,
                          "p75_minutes": _q(hit[f"min_to_{X}"], .75) if len(hit) else np.nan,
-                         "median_heat_before": _q(hit[f"heat_before_{X}"], .5) if len(hit) else np.nan,
-                         "p75_heat_before": _q(hit[f"heat_before_{X}"], .75) if len(hit) else np.nan,
-                         "p90_heat_before": _q(hit[f"heat_before_{X}"], .9) if len(hit) else np.nan})
-    out["time_and_heat_to_threshold"] = pd.DataFrame(rows)
+                         "median_drawdown_before": _q(hit[f"drawdown_before_{X}"], .5) if len(hit) else np.nan,
+                         "p75_drawdown_before": _q(hit[f"drawdown_before_{X}"], .75) if len(hit) else np.nan,
+                         "p90_drawdown_before": _q(hit[f"drawdown_before_{X}"], .9) if len(hit) else np.nan})
+    out["time_and_drawdown_to_threshold"] = pd.DataFrame(rows)
 
-    # how often each run size comes with how much heat (all, by heat bucket)
+    # how often each run size comes with how much drawdown (all, by drawdown bucket)
     bins = [-0.01, 10, 25, 50, 75, 100, 150, 1e9]
     labels = ["0-10", "10-25", "25-50", "50-75", "75-100", "100-150", ">150"]
     rows = []
     for d in ("all", "bullish", "bearish"):
         g = fr if d == "all" else fr[fr.direction == d]
-        for lab, gg in g.groupby(pd.cut(g.heat_pts, bins, labels=labels), observed=False):
-            rows.append({"direction": d, "heat_bucket_pts": lab, "n": len(gg),
+        for lab, gg in g.groupby(pd.cut(g.drawdown_pts, bins, labels=labels), observed=False):
+            rows.append({"direction": d, "drawdown_bucket_pts": lab, "n": len(gg),
                          "share_pct": round(100 * len(gg) / len(g), 1),
                          "run_median": _q(gg.run_pts, .5),
                          "p50_run_pct": round(100 * (gg.run_pts >= 50).mean(), 1) if len(gg) else np.nan,
                          "p100_run_pct": round(100 * (gg.run_pts >= 100).mean(), 1) if len(gg) else np.nan})
-    out["run_by_heat"] = pd.DataFrame(rows)
+    out["run_by_drawdown"] = pd.DataFrame(rows)
     out["frequency"] = frequency(touches)
     return out
 
@@ -204,8 +204,8 @@ DEFINITIONS = f"""## Definitions
   Four leg definitions are reported (column `leg`): retest after 10, 25 or 50 pts away, and
   `until_far_edge_breach`, which ignores retests and runs until the gap fails (or 20 days).
 - Run = furthest move in the gap's direction from the touch price during that leg.
-  Heat = furthest move against the touch price during the leg.
-- Threshold % = share of first reactions whose run reached X points. Time and heat to threshold are
+  Drawdown = furthest move against the touch price during the leg.
+- Threshold % = share of first reactions whose run reached X points. Time and drawdown to threshold are
   measured from the tap to the first bar reaching X, among those that got there.
 - Frequency counts first taps by the trading day they happened, per Mon-Fri week, calendar month and
   quarter, with empty periods counted as zero. Partial first and last periods are dropped.

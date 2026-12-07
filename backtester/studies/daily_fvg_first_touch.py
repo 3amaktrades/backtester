@@ -154,7 +154,7 @@ def first_touch(raw: pd.DataFrame, adj: pd.DataFrame, offset: pd.Series,
             reached_ce = worst <= ce
             full = worst <= bot
             mfe = h[seg].max() - top
-            mae = top - worst
+            drawdown = top - worst
             cl = day_close[td_k]
             close_pos = "beyond_far_edge" if cl < bot else ("inside" if cl <= top else "outside_respected")
             # first-bar order: did CE come before a new high of the day after touch?
@@ -167,7 +167,7 @@ def first_touch(raw: pd.DataFrame, adj: pd.DataFrame, offset: pd.Series,
             reached_ce = worst >= ce
             full = worst >= top
             mfe = bot - l[seg].min()
-            mae = worst - bot
+            drawdown = worst - bot
             cl = day_close[td_k]
             close_pos = "beyond_far_edge" if cl > top else ("inside" if cl >= bot else "outside_respected")
             ce_hit = np.flatnonzero(h[seg] >= ce)
@@ -204,7 +204,7 @@ def first_touch(raw: pd.DataFrame, adj: pd.DataFrame, offset: pd.Series,
             "touchday_minutes_to_ce": int(ce_hit[0]) if len(ce_hit) else np.nan,
             "touchday_minutes_to_full_fill": int(ff_hit[0]) if len(ff_hit) else np.nan,
             "touchday_mfe_from_near_edge_pts": mfe,
-            "touchday_mae_from_near_edge_pts": mae,
+            "touchday_drawdown_from_near_edge_pts": drawdown,
             "touchday_close": cl,
             "touchday_close_vs_gap": close_pos,
             "touch_crosses_roll": bool(raw["instrument_id"].iat[ti] != rec["contract_instrument_id"]),
@@ -249,7 +249,7 @@ def summarize(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
             "touchday_close_through_pct": _pct(gt["touchday_close_vs_gap"].eq("beyond_far_edge")),
             "median_penetration_pct": round(gt["touchday_max_penetration_pct"].median(), 1) if len(gt) else np.nan,
             "median_mfe_pts": round(gt["touchday_mfe_from_near_edge_pts"].median(), 2) if len(gt) else np.nan,
-            "median_mae_pts": round(gt["touchday_mae_from_near_edge_pts"].median(), 2) if len(gt) else np.nan,
+            "median_drawdown_pts": round(gt["touchday_drawdown_from_near_edge_pts"].median(), 2) if len(gt) else np.nan,
         }
 
     rows = [{"direction": "all", **block(df, t)}]
@@ -273,7 +273,7 @@ def summarize(df: pd.DataFrame) -> dict[str, pd.DataFrame]:
                 "touchday_close_through_pct": _pct(g["touchday_close_vs_gap"].eq("beyond_far_edge")),
                 "median_penetration_pct": round(g["touchday_max_penetration_pct"].median(), 1) if len(g) else np.nan,
                 "median_mfe_pts": round(g["touchday_mfe_from_near_edge_pts"].median(), 2) if len(g) else np.nan,
-                "median_mae_pts": round(g["touchday_mae_from_near_edge_pts"].median(), 2) if len(g) else np.nan,
+                "median_drawdown_pts": round(g["touchday_drawdown_from_near_edge_pts"].median(), 2) if len(g) else np.nan,
             })
     out["by_session"] = pd.DataFrame(rows)
 
@@ -358,7 +358,7 @@ DEFINITIONS = """## Definitions
 - Touch-day columns look at the touch bar through the end of that trading day:
   penetration % = deepest move into the gap as % of its size (100 = far edge, >100 = through it);
   full fill = reached the far edge; close respected / inside / through = where that day closed.
-  MFE = furthest move away from the gap measured from the near edge, MAE = furthest move into/through
+  MFE = furthest move away from the gap measured from the near edge, drawdown = furthest move into/through
   it from the near edge. They are the day's extremes after the touch and are NOT ordered in time,
   so they are descriptive only, not a trade result.
 - Penetration (section 1.1) is measured in two windows from the first-touch bar: to the end of the

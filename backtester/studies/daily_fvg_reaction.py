@@ -97,7 +97,7 @@ def measure(adj: pd.DataFrame, daily: pd.DataFrame, touches: pd.DataFrame) -> tu
             fav_b = H[t0 + 1:eb]
             mfe_b = max(fav_b.max() - P, 0.0) if len(fav_b) else 0.0
             win_rows.append({**base, "window": name, "bars": e - t0,
-                             "mfe_from_touch": mfe, "mae_from_touch": mae,
+                             "mfe_from_touch": mfe, "drawdown_from_touch": mae,
                              "mfe_before_breach": mfe_b, "breached_in_window": breach is not None and breach < e,
                              "rebound_from_deepest_descriptive": deep})
 
@@ -111,7 +111,7 @@ def measure(adj: pd.DataFrame, daily: pd.DataFrame, touches: pd.DataFrame) -> tu
                     j = t0 + 1 + int(np.argmax(hit))
                     rec[f"reached_{tag}"] = True
                     rec[f"minutes_to_reach_{tag}"] = (t_ns[j] - t_ns[t0]) / 60e9
-                    rec[f"mae_before_reach_{tag}"] = max(P - L[t0:j + 1].min(), 0.0)  # includes reach bar (conservative)
+                    rec[f"drawdown_before_reach_{tag}"] = max(P - L[t0:j + 1].min(), 0.0)  # includes reach bar (conservative)
                 else:
                     rec[f"reached_{tag}"] = False
             thr_rows.append(rec)
@@ -145,7 +145,7 @@ def summarize(win: pd.DataFrame, thr: pd.DataFrame) -> dict[str, pd.DataFrame]:
         ww = win[win.window == w]
         for d, s, g in _groups(ww):
             rows.append({"window": w, "direction": d, "session": s, "n": len(g),
-                         **_stats(g.mfe_from_touch, "mfe"), **_stats(g.mae_from_touch, "mae"),
+                         **_stats(g.mfe_from_touch, "mfe"), **_stats(g.drawdown_from_touch, "drawdown"),
                          **_stats(g.mfe_before_breach, "mfe_before_breach"),
                          "breached_pct": round(100 * g.breached_in_window.mean(), 1),
                          **_stats(g.rebound_from_deepest_descriptive, "deepest_rebound_DESCRIPTIVE")})
@@ -184,11 +184,11 @@ def summarize(win: pd.DataFrame, thr: pd.DataFrame) -> dict[str, pd.DataFrame]:
                 "median_minutes_to_reach_24h": round(r24.minutes_to_reach_24h.median(), 1) if len(r24) else np.nan,
                 "avg_minutes_to_reach_24h": round(r24.minutes_to_reach_24h.mean(), 1) if len(r24) else np.nan,
                 "median_minutes_to_reach_before_breach": round(rb.minutes_to_reach_before_breach_20d.median(), 1) if len(rb) else np.nan,
-                "median_mae_before_reach": round(rb.mae_before_reach_before_breach_20d.median(), 1) if len(rb) else np.nan,
-                "p75_mae_before_reach": round(rb.mae_before_reach_before_breach_20d.quantile(.75), 1) if len(rb) else np.nan,
-                "p90_mae_before_reach": round(rb.mae_before_reach_before_breach_20d.quantile(.90), 1) if len(rb) else np.nan,
+                "median_drawdown_before_reach": round(rb.drawdown_before_reach_before_breach_20d.median(), 1) if len(rb) else np.nan,
+                "p75_drawdown_before_reach": round(rb.drawdown_before_reach_before_breach_20d.quantile(.75), 1) if len(rb) else np.nan,
+                "p90_drawdown_before_reach": round(rb.drawdown_before_reach_before_breach_20d.quantile(.90), 1) if len(rb) else np.nan,
             })
-    out["time_and_heat_to_threshold"] = pd.DataFrame(rows)
+    out["time_and_drawdown_to_threshold"] = pd.DataFrame(rows)
     return out
 
 
@@ -197,9 +197,9 @@ DEFINITIONS = """## Definitions
 - FVGs and first tap: same as 1.1 (daily candles 18:00-17:00 New York, back-adjusted at rolls, FVG
   confirmed at candle 3's close, first tap = first 1-minute bar trading into the gap).
 - Touch price (executable anchor): bullish = min(tap bar open, gap top); bearish = max(tap bar open,
-  gap bottom). Every reaction, MFE, MAE and threshold number is measured from this price.
+  gap bottom). Every reaction, MFE, drawdown and threshold number is measured from this price.
 - Reaction / MFE = furthest move in the gap's direction from the touch price inside the window.
-  MAE = furthest move against it. Within a window they are NOT ordered in time.
+  drawdown = furthest move against it. Within a window they are NOT ordered in time.
 - Favourable moves start on the bar after the tap bar (no lookahead on bar order); adverse moves
   include the tap bar.
 - Windows: clock time from the tap (5m, 15m, 30m, 1h, 2h, 4h, 24h) and end of the tap's session
@@ -208,7 +208,7 @@ DEFINITIONS = """## Definitions
   `until_breach_20d` runs until that breach with no time limit other than a 20-trading-day cap.
 - Threshold probability = % of tapped FVGs whose reaction reached X points in that window.
 - Time to threshold = minutes from the tap to the first bar reaching touch price + X.
-  MAE before reach = heat taken from the touch price up to and including that bar (conservative).
+  drawdown before reach = drawdown taken from the touch price up to and including that bar (conservative).
 - deepest_rebound_DESCRIPTIVE = biggest bounce off the deepest point reached since the tap. It uses
   hindsight (you can't know the low while it forms). It is NOT an executable entry.
 - No costs or slippage: this is a descriptive study.
@@ -229,9 +229,9 @@ def run(data_dir: str | Path = "data/raw/NQ.v.0_ohlcv-1m",
     win, thr = measure(adj, daily, touches)
     win.to_csv(out_dir / "reaction_by_window_per_fvg.csv", index=False)
     thr.to_csv(out_dir / "thresholds_per_fvg.csv", index=False)
-    # wide per-FVG file: one row per FVG with MFE/MAE per window
+    # wide per-FVG file: one row per FVG with MFE/drawdown per window
     wide = win.pivot(index="fvg_id", columns="window",
-                     values=["mfe_from_touch", "mae_from_touch", "mfe_before_breach"])
+                     values=["mfe_from_touch", "drawdown_from_touch", "mfe_before_breach"])
     wide.columns = [f"{a}_{b}" for a, b in wide.columns]
     keep = ["fvg_id", "direction", "formation_date", "top", "bottom", "size_pts", "native_top", "native_bottom",
             "touch_time_ny", "touch_session", "touch_price", "trading_days_to_touch"]
