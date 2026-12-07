@@ -1,0 +1,48 @@
+"""Re-run every NQ daily FVG study and write an index of where the data lives.
+
+    python -m backtester.studies.run_all_nq_daily_fvg
+
+All outputs go under results/nq_daily_fvg/ (kept on disk, not in git). Each folder
+has summary.md (plain-language definitions + tables), summary_*.csv tables, and the
+per-FVG / per-trade data as CSV and Parquet.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from backtester.studies import (
+    daily_fvg_entries, daily_fvg_first_reaction, daily_fvg_first_touch, daily_fvg_reaction,
+    daily_fvg_touch_reaction,
+)
+
+ROOT = Path("results/nq_daily_fvg")
+
+INDEX = """# NQ daily FVG study: data index
+
+Data: Databento NQ.v.0 1-minute bars (Dec 2021 to Dec 2026), back-adjusted at contract rolls,
+daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first tap only.
+"Drawdown" = how far price moves against the entry.
+
+| Folder | Section | What it holds |
+|---|---|---|
+| 1.1_first_touch | 1.1 | First tap + reaction: how deep price goes into the gap before reacting (several reaction sizes), time from formation to tap |
+| 1.1a_first_tap_day | 1.1 (earlier version) | Same FVGs, penetration measured over the rest of the tap day / session. Also holds the back-adjusted daily candles |
+| 1.2_price_reaction | 1.2 | Run and drawdown from the touch price over 5m to 24h windows, end of session, before the far edge breaks; 10-300 pt thresholds |
+| first_reaction_and_frequency | focus request | The first reaction leg off the tap (run, drawdown, timing) and setups per week / month / quarter |
+| 1.3_entries | 1.3 | Limit entries from the gap edge to 100% deep: fill rate, missed trades, run and drawdown from each entry |
+
+Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
+"""
+
+
+def main() -> None:
+    for mod in (daily_fvg_first_touch, daily_fvg_touch_reaction, daily_fvg_reaction,
+                daily_fvg_first_reaction, daily_fvg_entries):
+        print("running", mod.__name__)
+        mod.run()
+    ROOT.mkdir(parents=True, exist_ok=True)
+    (ROOT / "README.md").write_text(INDEX, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

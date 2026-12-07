@@ -215,7 +215,7 @@ DEFINITIONS = f"""## Definitions
 """
 
 
-def run(data_dir="data/raw/NQ.v.0_ohlcv-1m", out_dir="results/daily_fvg_first_reaction") -> dict:
+def run(data_dir="data/raw/NQ.v.0_ohlcv-1m", out_dir="results/nq_daily_fvg/first_reaction_and_frequency") -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     raw = load_bars(data_dir)
