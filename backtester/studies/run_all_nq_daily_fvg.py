@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from backtester.studies import (
-    daily_fvg_entries, daily_fvg_final_reports, daily_fvg_first_reaction, daily_fvg_gap_failure, daily_fvg_write_reports, daily_fvg_ict_combos_breakdowns, daily_fvg_ict_models, daily_fvg_first_touch, daily_fvg_reaction,
+    daily_fvg_1m_entry, daily_fvg_entries, daily_fvg_final_reports, daily_fvg_first_reaction, daily_fvg_gap_failure, daily_fvg_write_reports, daily_fvg_ict_combos_breakdowns, daily_fvg_ict_models, daily_fvg_first_touch, daily_fvg_reaction,
     daily_fvg_ifvg, daily_fvg_ifvg_stops, daily_fvg_stops_targets, daily_fvg_timing_liquidity, daily_fvg_touch_reaction,
 )
 
@@ -39,6 +39,7 @@ daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first
 | section4_breakdowns | Section 4 | Statistics (not filters) for Test 1, the Test 2 benchmark, the best Test 3 models and the best combo: direction, gap size, gap age, entry depth, weekday, month, year, session, hour, RTH vs overnight tap, volatility, trend, news days. trades_with_features.csv has every trade with its labels |
 | final_reports | 5-7 | Every Section 5 metric for all ~16,700 combinations (metrics_every_combination.csv), walk-forward, Reality Check and Deflated Sharpe (multiple testing), look-ahead truncation audit, overlapping-position check, report1-3.md, final_comparison_and_recommendations.md, trades of the shortlisted strategies. Every test's all_trades.parquet now also has per-trade drawdown, run and a same-minute stop+target flag |
 | gap_failure_conditions | follow-up | Why gaps fail on the first tap: pierced (run through the far edge before a 50-pt bounce) and broke (daily close beyond the far edge within 5 days) rates by distance from all-time high, gap size, trend, approach speed, session, news, age |
+| test_1m_entry | follow-up | 1-minute entries inside the 5m IFVG setup (1m FVG, 1m IFVG, 1m shift or CISD after a pullback into the 5m zone) with 5m-swing or 1m-pullback stops, session / previous-day / R targets, and gap-condition filters; every period checked |
 
 Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 """
@@ -48,7 +49,7 @@ def main() -> None:
     for mod in (daily_fvg_first_touch, daily_fvg_touch_reaction, daily_fvg_reaction,
                 daily_fvg_first_reaction, daily_fvg_entries, daily_fvg_stops_targets, daily_fvg_ifvg, daily_fvg_ifvg_stops,
                 daily_fvg_timing_liquidity, daily_fvg_ict_models, daily_fvg_ict_combos_breakdowns,
-                daily_fvg_final_reports, daily_fvg_gap_failure):
+                daily_fvg_final_reports, daily_fvg_gap_failure, daily_fvg_1m_entry):
         print("running", mod.__name__)
         mod.run()
     daily_fvg_write_reports.write()
