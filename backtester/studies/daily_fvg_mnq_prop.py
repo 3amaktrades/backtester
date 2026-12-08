@@ -85,7 +85,9 @@ def legs(adj, raw, fills):
         ts = lambda j: pd.Timestamp(t_ns[f + j], tz="UTC").tz_convert("America/New_York").tz_localize(None)
         rows.append({"fvg_id": fr.fvg_id, "touch_session": fr.touch_session, "stop_pts": dist,
                      "entry_time": ts(0), "exit1_time": ts(j1), "exit_time": ts(max(j1, j2)),
-                     "leg1_pts": g1, "leg2_pts": g2, "roll1": int(inst[f + j1] != inst[f]),
+                     "leg1_pts": g1, "leg2_pts": g2,
+                     "open_dd_pts": float(min(max(E - Ls[:max(j1, j2) + 1].min(), 0.0), dist + SLIP)),
+                     "roll1": int(inst[f + j1] != inst[f]),
                      "roll2": int(inst[f + j2] != inst[f])})
     return pd.DataFrame(rows)
 
