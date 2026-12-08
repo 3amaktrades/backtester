@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from backtester.studies import (
-    daily_fvg_1m_entry, daily_fvg_entries, daily_fvg_final_reports, daily_fvg_first_reaction, daily_fvg_gap_failure, daily_fvg_high_winrate, daily_fvg_ltf_fvg_targets, daily_fvg_partials, daily_fvg_setup2_focus, daily_fvg_write_reports, daily_fvg_ict_combos_breakdowns, daily_fvg_ict_models, daily_fvg_first_touch, daily_fvg_reaction,
+    daily_fvg_1m_entry, daily_fvg_entries, daily_fvg_final_reports, daily_fvg_first_reaction, daily_fvg_gap_failure, daily_fvg_high_winrate, daily_fvg_ltf_fvg_targets, daily_fvg_partials, daily_fvg_setup2_focus, daily_fvg_mnq_prop, daily_fvg_write_reports, daily_fvg_ict_combos_breakdowns, daily_fvg_ict_models, daily_fvg_first_touch, daily_fvg_reaction,
     daily_fvg_ifvg, daily_fvg_ifvg_stops, daily_fvg_stops_targets, daily_fvg_timing_liquidity, daily_fvg_touch_reaction,
 )
 
@@ -44,6 +44,7 @@ daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first
 | ltf_fvg_targets | follow-up | Nearest unmitigated 1m/5m/15m/1h FVG as the target (min 10 or 25 pts away) vs 0.5R, 1R and session high/low, on the 1m IFVG setup and the 5m-swing-stop 1m-entry setups |
 | partial_profits | follow-up | Half off at 0.5R and a runner to 1R / 2R / session high-low / 1h FVG, with the runner stop left in place or moved to breakeven, vs all-out exits (2-contract position) |
 | setup2_main_candidate | main candidate | Setup 2 with partials (1m IFVG, buy at once, stop far edge +20, half at 0.5R, breakeven, runner 2R): full metrics, risk per trade, monthly/yearly results and filter checks |
+| mnq_prop_account | prop sizing | Setup 2 with partials on MNQ micros for a $2,500 max-loss / $1,500 daily-loss account: fixed-$ risk and fixed-micro sizing, stop caps, trailing vs static max-loss simulation, account breaks, time to profit levels |
 
 Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.
 """
@@ -55,7 +56,8 @@ def main() -> None:
                 daily_fvg_timing_liquidity, daily_fvg_ict_models, daily_fvg_ict_combos_breakdowns,
                 daily_fvg_final_reports, daily_fvg_gap_failure, daily_fvg_1m_entry,
                 daily_fvg_high_winrate, daily_fvg_ltf_fvg_targets,
-                daily_fvg_partials, daily_fvg_setup2_focus):
+                daily_fvg_partials, daily_fvg_setup2_focus,
+                daily_fvg_mnq_prop):
         print("running", mod.__name__)
         mod.run()
     daily_fvg_write_reports.write()
