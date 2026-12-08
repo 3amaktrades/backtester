@@ -46,6 +46,7 @@ daily candles 18:00-17:00 New York. Only clean (never touched) daily FVGs, first
 | setup2_main_candidate | main candidate | Setup 2 with partials (1m IFVG, buy at once, stop far edge +20, half at 0.5R, breakeven, runner 2R): full metrics, risk per trade, monthly/yearly results and filter checks |
 | mnq_prop_account | prop sizing | Setup 2 with partials on MNQ micros for a $2,500 max-loss / $1,500 daily-loss account: fixed-$ risk and fixed-micro sizing, stop caps, trailing vs static max-loss simulation, account breaks, time to profit levels |
 | mnq_prop_account_150k/runner_targets | prop sizing | 150k plan: runner at 2R vs nearest untaken session high/low, closer/farther of the two, session if >= 1R (daily_fvg_mnq_runner_targets) |
+| mnq_prop_account_150k/stop_buffer | prop sizing | 150k plan: stop at the gap's far edge vs 5/10/20 pts past it, targets moving with R or fixed (daily_fvg_mnq_stop_buffer) |
 | mnq_prop_account_eod | prop sizing | Same, with an END-OF-DAY trailing $2,500 max loss (mnq_prop_account_150k: 150k account, $7,500 EOD trailing, $4,500 daily, 2-10 micros; run with arg 150k), with vs without the $1,500 daily limit, 2-4 micros, stop caps up to never skipping, max loss checked on closed trades only or with open-trade drawdown |
 
 Re-create everything with `python -m backtester.studies.run_all_nq_daily_fvg`.

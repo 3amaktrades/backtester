@@ -40,22 +40,25 @@ MAX_LOSS, DAILY = 2500.0, 1500.0
 NIGHT = {"asia", "london", "ny_premarket"}
 
 
-def legs(adj, raw, fills, runner=None):
+def legs(adj, raw, fills, runner=None, buf=20.0, target_buf=None):
     """Gross points per micro for leg 1 (0.5R) and leg 2 (runner 2R, breakeven after leg 1).
 
-    runner(fr, E, dist) -> runner target price (same long frame as fr.entry); default 2R."""
+    runner(fr, E, dist) -> runner target price (same long frame as fr.entry); default 2R.
+    buf: stop distance past the gap's far edge. target_buf: if given, the 0.5R / 2R targets are measured from a stop
+    that far past the edge instead (keeps the targets fixed while the real stop moves)."""
     o, h, l, c = (adj[x].to_numpy() for x in ("open", "high", "low", "close"))
     inst = raw["instrument_id"].to_numpy()
     t_ns = adj.index.asi8
     rows = []
     for fr in fills.itertuples(index=False):
         E = fr.entry
-        dist = E - fr.far + 20
-        if dist <= 0:
+        dist = E - fr.far + buf
+        tdist = dist if target_buf is None else E - fr.far + target_buf
+        if dist <= 0 or tdist <= 0:
             continue
-        S, T1, T2 = E - dist, E + 0.5 * dist, E + 2 * dist
+        S, T1, T2 = E - dist, E + 0.5 * tdist, E + 2 * tdist
         if runner is not None:
-            T2 = runner(fr, E, dist)
+            T2 = runner(fr, E, tdist)
         f, cap = fr.fill_bar, fr.cap
         L, H, O, C = (l, h, o, c) if fr.sgn == 1 else (-h, -l, -o, -c)
         Ls, Hs, Os = L[f:cap], H[f:cap].copy(), O[f:cap]
@@ -89,7 +92,7 @@ def legs(adj, raw, fills, runner=None):
         ts = lambda j: pd.Timestamp(t_ns[f + j], tz="UTC").tz_convert("America/New_York").tz_localize(None)
         rows.append({"fvg_id": fr.fvg_id, "touch_session": fr.touch_session, "stop_pts": dist,
                      "entry_time": ts(0), "exit1_time": ts(j1), "exit_time": ts(max(j1, j2)),
-                     "leg1_pts": g1, "leg2_pts": g2, "runner_target_R": (T2 - E) / dist,
+                     "leg1_pts": g1, "leg2_pts": g2, "runner_target_R": (T2 - E) / tdist,
                      "open_dd_pts": float(min(max(E - Ls[:max(j1, j2) + 1].min(), 0.0), dist + SLIP)),
                      "roll1": int(inst[f + j1] != inst[f]),
                      "roll2": int(inst[f + j2] != inst[f])})
