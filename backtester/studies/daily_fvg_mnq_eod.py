@@ -51,7 +51,7 @@ def account_eod(T, daily_limit=True, count_open=True, max_loss=MAX_LOSS, daily=D
             continue
         floor = eod_peak - max_loss
         pnl = r.pnl_usd
-        open_loss = r.open_dd_pts * PT * r.micros + COMM_RT * r.micros
+        open_loss = r.open_dd_pts * getattr(r, "pt", PT) * r.micros + COMM_RT * r.micros   # pt column = mixed markets
         if daily_limit and day_pnl - open_loss <= -daily:
             pnl = -daily - day_pnl                       # flattened at the daily limit
             open_loss = -pnl
