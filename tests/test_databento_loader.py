@@ -93,3 +93,26 @@ def test_missing_key_message(monkeypatch):
 def test_continuous_symbol():
     assert dl.continuous_symbol("NQ") == "NQ.v.0"
     assert dl.continuous_symbol("ES", "c") == "ES.c.0"
+
+
+def test_retry_survives_server_504(monkeypatch):
+    monkeypatch.setattr(dl.time, "sleep", lambda s: None)
+
+    class BentoServerError(Exception):
+        pass
+
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise BentoServerError("504 The remote gateway timed out.")
+        return "ok"
+
+    assert dl._retry(flaky) == "ok"
+    assert len(calls) == 3
+
+
+def test_retry_does_not_hide_real_errors():
+    with pytest.raises(ValueError):
+        dl._retry(lambda: (_ for _ in ()).throw(ValueError("bad symbol")))

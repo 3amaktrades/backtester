@@ -38,7 +38,9 @@ def _retry(fn, *, attempts: int = 5, wait: float = 2.0):
         except (ConnectionError, OSError, TimeoutError) as e:
             err = e
         except Exception as e:  # requests/databento wrap resets in their own types
-            if "connection" not in f"{type(e).__name__} {e}".lower():
+            text = f"{type(e).__name__} {e}".lower()
+            # dropped connections, and Databento's own server hiccups (5xx, e.g. 504 gateway timeout)
+            if not any(w in text for w in ("connection", "bentoservererror", "timed out", "timeout")):
                 raise
             err = e
         if i < attempts - 1:
