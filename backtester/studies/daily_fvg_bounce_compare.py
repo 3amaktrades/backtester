@@ -62,10 +62,10 @@ def row(g):
     return r
 
 
-def run(out_dir=OUT) -> dict:
+def run(out_dir=OUT, markets=None) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    data = {m: taps(p) for m, p in MARKETS.items()}
+    data = {m: taps(p) for m, p in (markets or MARKETS).items()}
     tabs = {}
     for by in (None, "tap_time", "touch_session", "gap_size", "direction"):
         rows = []

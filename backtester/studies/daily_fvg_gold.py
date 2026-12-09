@@ -81,13 +81,15 @@ def stats(T, span_m, name):
             **{f"usd_{k}": round(v, 0) for k, v in y.items()}}
 
 
-def run(data_dir="data/raw/GC.v.0_ohlcv-1m", out_dir=R / "basic_idea_mgc") -> dict:
+def run(data_dir="data/raw/GC.v.0_ohlcv-1m", out_dir=R / "basic_idea_mgc", tick=GC_TICK, pt=MGC_PT,
+        label="GOLD", micro="MGC") -> dict:
+    """Any market: tick size, $ per point of the micro contract, and labels."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     raw = load_bars(data_dir)
     adj, offset = back_adjust(raw)
     span_m = (adj.index[-1] - adj.index[0]).days / 30.44
-    with _Instrument(GC_TICK, MGC_PT):
+    with _Instrument(tick, pt):
         daily = build_daily(adj)
         fvgs = detect_daily_fvgs(daily)
         touches = first_touch(raw, adj, offset, daily, fvgs)
@@ -102,27 +104,28 @@ def run(data_dir="data/raw/GC.v.0_ohlcv-1m", out_dir=R / "basic_idea_mgc") -> di
         night = L[L.touch_session.isin(mp.NIGHT)]
         T_night = mp.size_trades(night, CAP, fixed=(MICROS, CAP))
         T_all = mp.size_trades(L, CAP, fixed=(MICROS, CAP))
-        T_night.to_csv(out / "trades_overnight_4_mgc.csv", index=False)
-        T_all.to_csv(out / "trades_all_taps_4_mgc.csv", index=False)
-        rows = [stats(T_night, span_m, "GOLD 4 MGC, overnight taps"), stats(T_all, span_m, "GOLD 4 MGC, all taps")]
+        T_night.to_csv(out / f"trades_overnight_4_{micro.lower()}.csv", index=False)
+        T_all.to_csv(out / f"trades_all_taps_4_{micro.lower()}.csv", index=False)
+        rows = [stats(T_night, span_m, f"{label} 4 {micro}, overnight taps"),
+                stats(T_all, span_m, f"{label} 4 {micro}, all taps")]
         # also more micros on gold (same $3,500 cap) to see what the account can carry
         for k in (2, 6, 8):
             Tk = mp.size_trades(night, CAP, fixed=(k, CAP))
             if len(Tk):
-                rows.append(stats(Tk, span_m, f"GOLD {k} MGC, overnight taps"))
+                rows.append(stats(Tk, span_m, f"{label} {k} {micro}, overnight taps"))
     nq = pd.read_csv(NQ_TRADES, parse_dates=["entry_time", "exit_time"])
     rows.insert(0, stats(nq, span_m, "NQ 4 MNQ, overnight taps (final plan)"))
     G = pd.DataFrame(rows)
-    G.to_csv(out / "gold_vs_nq.csv", index=False)
+    G.to_csv(out / f"{label.lower()}_vs_nq.csv", index=False)
     funnel = pd.DataFrame({
         "step": ["daily FVGs found", "first tapped", "tapped overnight", "1m IFVG entry (all taps)",
-                 "1m IFVG entry (overnight)", "traded with 4 MGC (risk <= $3,500, overnight)"],
+                 "1m IFVG entry (overnight)", f"traded with 4 {micro} (risk <= $3,500, overnight)"],
         "count": [len(fvgs), int(touches.touched.sum()),
                   int(touches[touches.touched].touch_session.isin(mp.NIGHT).sum()), len(L), len(night), len(T_night)]})
     funnel.to_csv(out / "funnel.csv", index=False)
     with open(out / "summary.md", "w", encoding="utf-8") as fh:
-        fh.write("# Gold (MGC) vs NQ (MNQ): the basic daily FVG idea\n\n```\n" + __doc__ + "```\n\n")
-        fh.write("## Funnel (gold)\n\n" + _md(funnel) + "\n\n## Gold vs NQ\n\n" + _md(G.T.reset_index()) + "\n")
+        fh.write(f"# {label} ({micro}) vs NQ (MNQ): the basic daily FVG idea\n\n```\n" + __doc__ + "```\n\n")
+        fh.write(f"## Funnel ({label})\n\n" + _md(funnel) + "\n\n## Gold vs NQ\n\n" + _md(G.T.reset_index()) + "\n")
     return {"G": G, "funnel": funnel}
 
 
