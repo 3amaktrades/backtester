@@ -206,9 +206,99 @@ def test_c(out=OUT / "c_time_exit"):
     return tabs
 
 
+# ---------------------------------------------------------------- (d) out-of-sample
+D_DOC = """Out-of-sample check. Split by entry date:
+  pick period  = Dec 2021 - Dec 2024 (the rules are chosen here only)
+  check period = Jan 2025 - Dec 2026 (never looked at when choosing)
+Each period is run as its own fresh 150k account (same rules: $7,500 EOD trailing, $4,500 daily).
+Part 1 (each_choice): every rule choice made so far, shown in both periods. A choice "holds" when the option that
+  wins in the pick period also wins in the check period.
+Part 2 (grid): 320 rule combinations = runner (2R/3R, breakeven or not) x followers (yes/no) x max risk
+  ($1,000/$1,500/$2,000/$2,500/$3,500) x stacked ES gaps (trade/skip) x news days (trade/skip FOMC/skip CPI/skip all).
+  The combo with the most $/month in the pick period that never broke the account is "picked"; then we look at
+  how it did in the check period, and where the baseline ranks.
+"""
+SPLIT = pd.Timestamp("2025-01-01")
+D_SPAN = {"pick": (SPLIT - pd.Timestamp("2021-12-05")).days / 30.44,
+          "check": (pd.Timestamp("2026-12-04") - SPLIT).days / 30.44}
+RUNNER_FILES = {"2R + BE": "2R_plus_breakeven", "3R + BE": "3R_plus_breakeven",
+                "2R no BE": "2R_no_breakeven", "3R no BE": "3R_no_breakeven"}
+
+
+def _periods(name, T):
+    out = {"plan": name}
+    for p, g in (("pick", T[T.entry_time < SPLIT]), ("check", T[T.entry_time >= SPLIT])):
+        r = ne.account_row(name, g, D_SPAN[p])
+        out.update({f"{p}_trades_per_month": r["trades_per_month"], f"{p}_green_pct": r["green_pct"],
+                    f"{p}_usd_per_month": r["usd_per_month"], f"{p}_worst_dip_usd": r["worst_dip_usd"],
+                    f"{p}_worst_month_usd": r["worst_month_usd"], f"{p}_breaks": r["account_breaks"]})
+    return out
+
+
+def _labels(T):
+    es_st = pd.read_csv(STACK / "es_first_taps_stack.csv", usecols=["fvg_id", "stack"]).rename(columns={"stack": "es_stack"})
+    T = T.merge(es_st, on="fvg_id", how="left")
+    T["stacked_es"] = (T.market == "ES") & (T.kind == "own") & T.es_stack.isin(["top of stack", "deeper in stack"])
+    ev = pd.read_csv(EVENTS, comment="#", parse_dates=["date"])
+    for e in ("FOMC", "CPI", "NFP"):
+        T[f"on_{e}"] = T.trade_day.isin(set(ev[ev.event == e].date))
+    return T
+
+
+def test_d(out=OUT / "d_out_of_sample"):
+    out.mkdir(parents=True, exist_ok=True)
+    R = {k: _labels(load_base(EI / "runner_rules" / f"trades_{v}.csv")) for k, v in RUNNER_FILES.items()}
+    B = R["2R + BE"]
+    own = B[B.kind == "own"]
+    any_sess = pd.concat([ne._load(EI / "nq_all_taps_4_mnq.csv", ne.NQ_E, "NQ", 2.0),
+                          ne._load(ne.ES_DIR / "trades_all_taps_4_mes.csv", ne.ES_DIR / "entries.csv", "ES", 5.0)])
+    tc = {p.stem: pd.read_csv(p, parse_dates=["entry_time", "exit_time"]) for p in (OUT / "c_time_exit").glob("trades_*.csv")}
+    news = {"trade all news days": None, "skip FOMC": ["on_FOMC"], "skip CPI": ["on_CPI"], "skip NFP": ["on_NFP"],
+            "skip all three": ["on_FOMC", "on_CPI", "on_NFP"]}
+    choices = [("sessions", "overnight only (own taps)", own), ("sessions", "every session (own taps)", any_sess),
+               ("pre-market", "Asia + London + pre-market", B), ("pre-market", "Asia + London only",
+                                                                 B[B.touch_session != "ny_premarket"]),
+               ("followers", "with followers", B), ("followers", "no followers", own)]
+    choices += [("runner", k, v) for k, v in R.items()]
+    choices += [("max risk", f"${c:,}", B[B.risk_usd <= c]) for c in (3500, 2500, 2000, 1500, 1000)]
+    choices += [("stacked ES gaps", "trade them", B), ("stacked ES gaps", "skip them", B[~B.stacked_es])]
+    choices += [("news days", k, B if v is None else B[~B[v].any(axis=1)]) for k, v in news.items()]
+    choices += [("time exit", "none (baseline)", tc["trades_0_no_time_exit"]),
+                ("time exit", "4 PM same day", tc["trades_5_400_PM"]), ("time exit", "4 PM next day", tc["trades_6_400_PM_the_next_day"]),
+                ("time exit", "12:00 noon", tc["trades_4_1200_noon"])]
+    each = pd.DataFrame([{"choice": c, **_periods(n, T)} for c, n, T in choices])
+    for p in ("pick", "check"):
+        each[f"best_in_{p}"] = each.groupby("choice")[f"{p}_usd_per_month"].transform("max") == each[f"{p}_usd_per_month"]
+
+    grid = []
+    for rn, T in R.items():
+        for fol in (True, False):
+            for cap in (3500, 2500, 2000, 1500, 1000):
+                for sk in (False, True):
+                    for nn, nv in news.items():
+                        if nn == "skip NFP":
+                            continue
+                        g = T[(T.risk_usd <= cap) & (fol | (T.kind == "own")) & ~(sk & T.stacked_es)]
+                        if nv:
+                            g = g[~g[nv].any(axis=1)]
+                        name = f"{rn} | {'followers' if fol else 'no followers'} | max ${cap:,} | " \
+                               f"{'skip stacked ES' if sk else 'all ES gaps'} | {nn}"
+                        grid.append(_periods(name, g))
+    G = pd.DataFrame(grid)
+    ok = G.pick_breaks == 0
+    G["pick_rank"] = G.pick_usd_per_month.where(ok).rank(ascending=False, method="min")
+    G["check_rank"] = G.check_usd_per_month.rank(ascending=False, method="min")
+    G = G.sort_values("pick_rank")
+    tabs = {"each_choice": each, "grid_top20_by_pick_period": G.head(20),
+            "baseline_in_grid": G[G.plan == "2R + BE | followers | max $3,500 | all ES gaps | trade all news days"]}
+    _write(out, "Test (d): out-of-sample check (pick on 2022-2024, check on 2025-2026)", D_DOC, tabs)
+    G.to_csv(out / "grid_all_320.csv", index=False)
+    return tabs
+
+
 if __name__ == "__main__":
     pd.set_option("display.width", 330)
     pd.set_option("display.max_columns", 40)
-    for k, t in {"a": test_a, "b": test_b, "c": test_c}[sys.argv[1]]().items():
+    for k, t in {"a": test_a, "b": test_b, "c": test_c, "d": test_d}[sys.argv[1]]().items():
         print(f"\n== {k} ==")
         print(t.to_string(index=False))
