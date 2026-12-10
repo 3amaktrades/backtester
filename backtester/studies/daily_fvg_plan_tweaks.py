@@ -97,9 +97,36 @@ def test_a(out=OUT / "a_skip_stacked_es_gaps"):
     return tabs
 
 
+# ---------------------------------------------------------------- (b) news days
+EVENTS = Path("backtester/studies/data/us_high_impact_events.csv")
+B_DOC = """Skip FOMC, CPI and NFP days (each on its own, and all together).
+A trade is "on" an event day when its trading day is that date. The trading day starts at 6 PM ET the evening
+before, so an Asia entry at 8 PM on Tuesday counts as Wednesday. CPI and NFP come out at 8:30 AM ET (inside the
+pre-market window), FOMC at 2 PM ET (after our entry window, but runners can still be open).
+Dates: BLS CPI / Employment Situation archives and the Fed FOMC calendar (us_high_impact_events.csv).
+"""
+
+
+def test_b(out=OUT / "b_skip_news_days"):
+    T = load_base()
+    ev = pd.read_csv(EVENTS, comment="#", parse_dates=["date"])
+    for e in ("FOMC", "CPI", "NFP"):
+        T[f"on_{e}"] = T.trade_day.isin(set(ev[ev.event == e].date))
+    T["on_any"] = T[["on_FOMC", "on_CPI", "on_NFP"]].any(axis=1)
+    plans = {"baseline (2R + breakeven)": T, "skip FOMC days": T[~T.on_FOMC], "skip CPI days": T[~T.on_CPI],
+             "skip NFP days": T[~T.on_NFP], "skip all three": T[~T.on_any]}
+    acct = pd.DataFrame([row(k, v) for k, v in plans.items()])[COLS]
+    groups = pd.DataFrame([group_stats(f"trades on {e} days", T[T[f"on_{e}"]]) for e in ("FOMC", "CPI", "NFP", "any")]
+                          + [group_stats("trades on normal days", T[~T.on_any])])
+    tabs = {"one_150k_account": acct, "trade_groups": groups}
+    _write(out, "Test (b): skip FOMC, CPI and NFP days", B_DOC, tabs)
+    T[T.on_any].to_csv(out / "trades_on_news_days.csv", index=False)
+    return tabs
+
+
 if __name__ == "__main__":
     pd.set_option("display.width", 330)
     pd.set_option("display.max_columns", 40)
-    for k, t in {"a": test_a}[sys.argv[1]]().items():
+    for k, t in {"a": test_a, "b": test_b}[sys.argv[1]]().items():
         print(f"\n== {k} ==")
         print(t.to_string(index=False))
