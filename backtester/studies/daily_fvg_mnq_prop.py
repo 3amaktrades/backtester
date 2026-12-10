@@ -40,12 +40,13 @@ MAX_LOSS, DAILY = 2500.0, 1500.0
 NIGHT = {"asia", "london", "ny_premarket"}
 
 
-def legs(adj, raw, fills, runner=None, buf=20.0, target_buf=None):
+def legs(adj, raw, fills, runner=None, buf=20.0, target_buf=None, breakeven=True):
     """Gross points per micro for leg 1 (0.5R) and leg 2 (runner 2R, breakeven after leg 1).
 
     runner(fr, E, dist) -> runner target price (same long frame as fr.entry); default 2R.
     buf: stop distance past the gap's far edge. target_buf: if given, the 0.5R / 2R targets are measured from a stop
-    that far past the edge instead (keeps the targets fixed while the real stop moves)."""
+    that far past the edge instead (keeps the targets fixed while the real stop moves).
+    breakeven: move the runner's stop to the entry after leg 1 (False = keep the original stop)."""
     o, h, l, c = (adj[x].to_numpy() for x in ("open", "high", "low", "close"))
     inst = raw["instrument_id"].to_numpy()
     t_ns = adj.index.asi8
@@ -81,10 +82,11 @@ def legs(adj, raw, fills, runner=None, buf=20.0, target_buf=None):
             j1 = j2 = n - 1
         else:
             g1, j1 = T1 - E, pi
-            b = first(Ls[pi + 1:] <= E)
+            R2 = E if breakeven else S
+            b = first(Ls[pi + 1:] <= R2)
             b = None if b is None else pi + 1 + b
             if b is not None and (ti is None or b <= ti):
-                g2, j2 = spx(b, E) - E, b
+                g2, j2 = spx(b, R2) - E, b
             elif ti is not None:
                 g2, j2 = T2 - E, ti
             else:
