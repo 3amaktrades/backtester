@@ -1,0 +1,105 @@
+"""Tweaks to the adopted NQ + ES plan, tested one at a time against the baseline.
+
+Baseline (adopted 2026-12-10): NQ + ES daily FVG first taps, overnight only (Asia, London, NY pre-market 7:00-9:30),
+1m IFVG -> enter at the next 1m open, stop at the gap edge, half off at 0.5R, then stop to breakeven, runner to 2R.
+4 MNQ + 4 MES on one 150k account ($7,500 EOD trailing max loss, $4,500 daily), skip trades risking > $3,500.
+Follower trades: when one index first-taps its gap and the other has no own tap, the other is traded on its own 1m
+IFVG with the "matched" stop. Baseline trades = runner_rules/trades_2R_plus_breakeven.csv (378 trades).
+
+Tests (run one by one: `python -m backtester.studies.daily_fvg_plan_tweaks a|b|c|d`):
+  a  skip stacked ES gaps (another same-direction daily gap within 0.5 x daily range, see daily_fvg_stacked.py)
+  b  skip FOMC / CPI / NFP days (trading day of the entry; Asia evening entries count for the next day)
+  c  time exit for the runner
+  d  out-of-sample: pick rules on 2022-2024, check them on 2025-2026
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from backtester.studies import daily_fvg_nq_es as ne
+from backtester.studies.daily_fvg_first_touch import _md
+
+EI = Path("results/es_ym_daily_fvg/nq_and_es/either_index")
+BASE = EI / "runner_rules" / "trades_2R_plus_breakeven.csv"
+OUT = EI / "plan_tweaks"
+STACK = Path("results/nq_es_stacked_gaps")
+SPAN_M = (pd.Timestamp("2026-12-04") - pd.Timestamp("2021-12-05")).days / 30.44
+COLS = ["plan", "trades", "trades_per_month", "green_pct", "avg_R", "usd_per_month", "worst_dip_usd",
+        "worst_month_usd", "account_breaks", "years_green", "green_months_pct", "longest_losing_streak",
+        "usd_2022", "usd_2023", "usd_2024", "usd_2025", "usd_2026"]
+
+
+def load_base(path=BASE):
+    T = pd.read_csv(path, parse_dates=["entry_time", "exit1_time", "exit_time"])
+    T["kind"] = T.follower_rule.fillna("").map(lambda x: "follower" if x else "own")
+    T["trade_day"] = (T.entry_time + pd.Timedelta(hours=6)).dt.normalize()
+    return T
+
+
+def row(name, T, span_m=SPAN_M):
+    r = ne.account_row(name, T, span_m)
+    y = T.groupby(T.exit_time.dt.year).pnl_usd.sum()
+    r.update({"avg_R": round(T.R.mean(), 3), "years_green": f"{int((y > 0).sum())}/{len(y)}"})
+    return r
+
+
+def group_stats(name, g):
+    y = g.groupby(g.exit_time.dt.year).pnl_usd.sum()
+    return {"group": name, "trades": len(g), "green_pct": round(100 * (g.pnl_usd > 0).mean(), 0) if len(g) else None,
+            "avg_R": round(g.R.mean(), 3) if len(g) else None, "usd_total": round(g.pnl_usd.sum(), 0),
+            "years_green": f"{int((y > 0).sum())}/{len(y)}"}
+
+
+def _write(out, title, doc, tabs):
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "summary.md", "w", encoding="utf-8") as fh:
+        fh.write(f"# {title}\n\n```\n{doc}```\n\n")
+        for k, t in tabs.items():
+            t.to_csv(out / f"{k}.csv", index=False)
+            fh.write(f"## {k}\n\n{_md(t)}\n\n")
+
+
+# ---------------------------------------------------------------- (a) stacked ES gaps
+A_DOC = """Skip stacked ES gaps.
+An ES gap is "stacked" when, at its first tap, another same-direction daily gap sits within 0.5 x daily range of it:
+  top of stack    = an untouched gap further on (behind it);
+  deeper in stack = a gap in front of it was first tapped in the 14 days before.
+Only ES's OWN first-tap trades are labelled (a follower ES trade has no ES gap of its own).
+Variant "+ no NQ follower" also drops NQ follower trades that were triggered by a stacked ES gap.
+"""
+
+
+def test_a(out=OUT / "a_skip_stacked_es_gaps"):
+    T = load_base()
+    es_st = pd.read_csv(STACK / "es_first_taps_stack.csv", usecols=["fvg_id", "stack"]).rename(columns={"stack": "es_stack"})
+    T = T.merge(es_st, on="fvg_id", how="left")
+    # es_stack is only meaningful for ES own trades and NQ followers led by ES (fvg_id = ES gap there)
+    T["es_stack"] = T.es_stack.where(((T.market == "ES") & (T.kind == "own")) | ((T.market == "NQ") & (T.kind == "follower")))
+    es_own = (T.market == "ES") & (T.kind == "own")
+    nq_fol = (T.market == "NQ") & (T.kind == "follower")
+    stacked = T.es_stack.isin(["top of stack", "deeper in stack"])
+    plans = {"baseline (2R + breakeven)": T,
+             "skip all stacked ES gaps": T[~(es_own & stacked)],
+             "skip stacked ES gaps + no NQ follower from them": T[~((es_own | nq_fol) & stacked)],
+             "skip only 'top of stack' ES gaps": T[~(es_own & (T.es_stack == "top of stack"))],
+             "skip only 'deeper in stack' ES gaps": T[~(es_own & (T.es_stack == "deeper in stack"))]}
+    acct = pd.DataFrame([row(k, v) for k, v in plans.items()])[COLS]
+    groups = pd.DataFrame([group_stats(f"ES own trades: {s}", T[es_own & (T.es_stack == s)])
+                           for s in ("alone", "top of stack", "deeper in stack")]
+                          + [group_stats(f"NQ follower (ES led): {s}", T[nq_fol & (T.es_stack == s)])
+                             for s in ("alone", "top of stack", "deeper in stack")])
+    tabs = {"one_150k_account": acct, "trade_groups": groups}
+    _write(out, "Test (a): skip stacked ES gaps", A_DOC, tabs)
+    T.to_csv(out / "baseline_trades_with_es_stack.csv", index=False)
+    return tabs
+
+
+if __name__ == "__main__":
+    pd.set_option("display.width", 330)
+    pd.set_option("display.max_columns", 40)
+    for k, t in {"a": test_a}[sys.argv[1]]().items():
+        print(f"\n== {k} ==")
+        print(t.to_string(index=False))
