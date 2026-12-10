@@ -124,9 +124,91 @@ def test_b(out=OUT / "b_skip_news_days"):
     return tabs
 
 
+# ---------------------------------------------------------------- (c) time exit
+C_DOC = """Time exit: close whatever is still open at a set New York time instead of holding up to 20 trading days.
+The clock time used is the NEXT one after the entry, on a weekday (Asia entry Monday 8 PM + "4 PM" -> Tuesday
+4 PM; an entry at 10:15 AM with a 9:30 exit -> 9:30 the next weekday). Exit price = close of the last 1m bar
+before that time. Everything else is unchanged: half at 0.5R, stop to breakeven, runner 2R.
+If 0.5R has not been reached by the exit time, the whole position closes at that time.
+"""
+TIME_RULES = {"no time exit (baseline, up to 20 days)": None, "9:30 AM (NY open)": ("09:30", 1),
+              "10:00 AM": ("10:00", 1), "11:00 AM": ("11:00", 1), "12:00 noon": ("12:00", 1),
+              "4:00 PM (same-day close)": ("16:00", 1), "4:00 PM the next day": ("16:00", 2)}
+
+
+def _next_clock(entry_ny, hhmm, nth):
+    h, m = map(int, hhmm.split(":"))
+    t, seen = entry_ny.normalize() + pd.Timedelta(hours=h, minutes=m), 0
+    if t <= entry_ny:
+        t += pd.Timedelta(days=1)
+    while True:
+        if t.weekday() < 5:
+            seen += 1
+            if seen == nth:
+                return t
+        t += pd.Timedelta(days=1)
+
+
+def _timed_legs(orig, rule):
+    def legs(adj, raw, fills, *a, **kw):
+        if rule is None or len(fills) == 0:
+            return orig(adj, raw, fills, *a, **kw)
+        idx = adj.index
+        caps = []
+        for fb, cap in zip(fills.fill_bar.to_numpy(), fills.cap.to_numpy()):
+            e = idx[fb].tz_convert("America/New_York")
+            cut = _next_clock(e.tz_localize(None), *rule).tz_localize("America/New_York").tz_convert("UTC")
+            caps.append(max(min(int(cap), int(idx.searchsorted(cut))), fb + 1))
+        return orig(adj, raw, fills.assign(cap=caps), *a, **kw)
+    return legs
+
+
+def test_c(out=OUT / "c_time_exit"):
+    from functools import lru_cache
+    from backtester.data import rolls, store
+    from backtester.studies import daily_fvg_either_index as ei
+    from backtester.studies import daily_fvg_mnq_prop as mp
+    from backtester.studies import daily_fvg_runner_be as rb
+
+    lb, ba = lru_cache(None)(store.load_bars), {}
+
+    def back_adj(raw):
+        if id(raw) not in ba:
+            ba[id(raw)] = rolls.back_adjust(raw)
+        return ba[id(raw)]
+    for mod in (rb, ei):
+        mod.load_bars, mod.back_adjust = lb, back_adj
+    out.mkdir(parents=True, exist_ok=True)
+    nq = ne._load(ne.NQ_T, ne.NQ_E, "NQ", 2.0)
+    es = ne._load(ne.ES_DIR / "trades_overnight_4_mes.csv", ne.ES_DIR / "entries.csv", "ES", 5.0)
+    lead = {"NQ": ei.leader_taps(nq, ne.NQ_E, "S2"), "ES": ei.leader_taps(es, ne.ES_DIR / "entries.csv", "A_1m")}
+    orig, rows, hit = mp.legs, [], []
+    for i, (name, rule) in enumerate(TIME_RULES.items()):
+        mp.legs = _timed_legs(orig, rule)
+        try:
+            parts = [rb.normal_trades("NQ", set(nq.fvg_id), 2.0, True), rb.normal_trades("ES", set(es.fvg_id), 2.0, True)]
+            mp.legs = _timed_legs(lambda *a, **kw: orig(*a, **{"breakeven": True, **kw}), rule)
+            for leader, fol in (("NQ", "ES"), ("ES", "NQ")):
+                parts.append(ei.follower_trades(lead[leader], lead[fol], fol)[0]["matched"])
+        finally:
+            mp.legs = orig
+        T = pd.concat(parts)
+        T.to_csv(out / f"trades_{i}_{name.split(' (')[0].replace(' ', '_').replace(':', '')}.csv", index=False)
+        rows.append(row(name, T))
+        at_target = T.leg2_pts >= 2 * T.stop_pts - 0.01
+        stopped = T.leg2_pts <= 0.01
+        hit.append({"plan": name, "runner_hit_2R_pct": round(100 * at_target.mean(), 0),
+                    "runner_stopped_at_breakeven_or_worse_pct": round(100 * stopped.mean(), 0),
+                    "runner_closed_by_time_pct": round(100 * (~at_target & ~stopped).mean(), 0),
+                    "avg_hours_in_trade": round((T.exit_time - T.entry_time).dt.total_seconds().mean() / 3600, 1)})
+    tabs = {"one_150k_account": pd.DataFrame(rows)[COLS], "how_runners_ended": pd.DataFrame(hit)}
+    _write(out, "Test (c): time exit for the runner", C_DOC, tabs)
+    return tabs
+
+
 if __name__ == "__main__":
     pd.set_option("display.width", 330)
     pd.set_option("display.max_columns", 40)
-    for k, t in {"a": test_a, "b": test_b}[sys.argv[1]]().items():
+    for k, t in {"a": test_a, "b": test_b, "c": test_c}[sys.argv[1]]().items():
         print(f"\n== {k} ==")
         print(t.to_string(index=False))
