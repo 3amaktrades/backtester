@@ -59,7 +59,7 @@ def legs(selftest=False):
                     skipped.append({"market": m, "entry_time": r.entry_time, "open_differs_pts": gap})
                 g1, g2, j1, j2, dd = sim(fr[d], f, cap, E, E - r.stop_pts, E + 0.5 * r.stop_pts, E + 2 * r.stop_pts)
                 rows.append({"market": m, "kind": r.kind, "fvg_id": r.fvg_id, "pt": r.pt, "entry_time": r.entry_time,
-                             "direction": "long" if d == 1 else "short", "stop_pts": r.stop_pts,
+                             "direction": "long" if d == 1 else "short", "stop_pts": r.stop_pts, "E": E,
                              "base_stop_pts": r.stop_pts, "better_entry_pts": 0.0,
                              "exit1_time": ny[j1], "exit_time": ny[max(j1, j2)], "leg1_pts": g1, "leg2_pts": g2,
                              "open_dd_pts": dd, "roll1": int(inst[j1] != inst[f]), "roll2": int(inst[j2] != inst[f]),
@@ -68,6 +68,76 @@ def legs(selftest=False):
     L = pd.DataFrame(rows)
     assert len(L) == len(A), f"{len(L)} of {len(A)} trades replayed"
     return L, pd.DataFrame(skipped)
+
+
+PLANS = [("50k", "4 MNQ + 3 MES", 4, 3, 0.5, 1500), ("50k", "safer 3 + 2", 3, 2, 0.25, 1000),
+         ("100k", "safer 12 + 4", 12, 4, 0.25, 2000), ("100k", "middle 7 + 4", 7, 4, 0.5, 2500),
+         ("150k", "current 4 + 4", 4, 4, 0.25, 3500),
+         ("300k", "safer 36 + 12", 36, 12, 0.25, 6000), ("300k", "middle 21 + 12", 21, 12, 0.5, 7500),
+         ("450k", "safer 54 + 22", 54, 22, 0.25, 9000), ("450k", "middle 31 + 18", 31, 18, 0.5, 11250)]
+
+
+def accounts_1s(L):
+    """Account check with NQ + ES open losses added up SECOND by second (same rules as daily_fvg_more_accounts)."""
+    from backtester.studies.daily_fvg_more_accounts import ACCTS, account
+    c = 1.24
+    L = L.reset_index(drop=True)
+    L["day"] = (L.entry_time + pd.Timedelta(hours=6)).dt.normalize()
+    net1 = (L.leg1_pts * L.pt - c - L.roll1 * (c + 0.5)).to_numpy()
+    net2 = (L.leg2_pts * L.pt - c - L.roll2 * (c + 0.5)).to_numpy()
+    r1, nq = (L.stop_pts * L.pt + c).to_numpy(), (L.market == "NQ").to_numpy()
+    W, off = windows(), {}
+    for m, path in PATHS.items():
+        raw = load_bars(path)
+        off[m] = pd.Series(np.asarray(back_adjust(raw)[1]), index=raw.index)
+    sizes = []
+    for _, _, a, b, fr, cap in PLANS:
+        n = np.where(nq, a, b)
+        n = np.where(n * r1 <= cap, n, 0)
+        sizes.append((n, np.floor(fr * n + 0.5).astype(int)))
+    days, close, worst = [], [], []
+    for day, g in L.groupby("day"):
+        t0 = g.entry_time.min()
+        N = int((day + pd.Timedelta(hours=16) - t0).total_seconds())
+        tot = np.zeros((len(PLANS), N))
+        for r in g.itertuples():
+            i = r.Index
+            w = W[(W.market == r.market) & (W.start_ny <= r.entry_time) & (W.end_ny > r.entry_time)].iloc[0]
+            b = pd.read_parquet(DATA / w.file).sort_index()
+            o_ = off[r.market].reindex(b.index, method="ffill").to_numpy()
+            ny = b.index.tz_convert("America/New_York").tz_localize(None)
+            sec = ((ny - t0) / pd.Timedelta(seconds=1)).to_numpy().astype(int)
+            s0, x1, x2 = (int((t - t0).total_seconds()) for t in (r.entry_time, r.exit1_time, r.exit_time))
+            ok = (sec >= s0) & (sec < N)
+            sg = 1 if r.direction == "long" else -1
+            lo = ((b.low if sg == 1 else b.high).to_numpy() + o_) * sg - r.E
+            cl = (b.close.to_numpy() + o_) * sg - r.E
+            at = np.searchsorted(sec[ok], np.arange(s0, N), side="right") - 1
+            k = np.arange(s0, N)
+            mark = cl[ok][at]
+            pr = sec[ok][at] == k
+            mark[pr] = lo[ok][at][pr]
+            m1 = np.maximum(mark, -(r.stop_pts + TICK))
+            m2 = np.where(k > x1, np.maximum(mark, -TICK), m1)
+            v1 = np.where(k < x1, m1 * r.pt - c, net1[i])
+            v2 = np.where(k < x2, m2 * r.pt - c, net2[i])
+            for q, (n, k1) in enumerate(sizes):
+                if n[i]:
+                    tot[q, s0:] += k1[i] * v1 + (n[i] - k1[i]) * v2
+        days.append(day)
+        worst.append(np.minimum(tot.min(1), 0))
+        close.append([sum(k1[i] * net1[i] + (n[i] - k1[i]) * net2[i] for i in g.index) for n, k1 in sizes])
+    close, worst = np.array(close), np.array(worst)
+    rows = []
+    for q, (acct, lab, *_x) in enumerate(PLANS):
+        ml, dl, _ = ACCTS[acct]
+        net, dip, br, hits = account(close[:, q], worst[:, q], ml, dl)
+        n, k1 = sizes[q]
+        pnl = (k1 * net1 + (n - k1) * net2)[n > 0]
+        rows.append({"account": acct, "plan": lab, "trades": len(pnl), "green_pct": round(100 * (pnl > 0).mean(), 1),
+                     "usd_per_month": round(net / (P1_M + P2_M)), "worst_dip_usd": round(dip), "max_loss": ml, "breaks": br,
+                     "daily_limit_days": hits})
+    return pd.DataFrame(rows)
 
 
 def run(selftest=False):
@@ -92,7 +162,11 @@ def run(selftest=False):
                          "avg_R_2022_24": round(T[p].R.mean(), 3), "avg_R_2025_26": round(T[~p].R.mean(), 3)})
             T.to_csv(OUT / f"trades_{acct}_{lab[:8].replace('-', '_')}.csv", index=False)
     S = pd.DataFrame(rows).drop(columns=["setups", "filled_pct", "median_better_entry_pts_NQ"])
+    S = S.drop(columns="worst_dip_usd")      # trade-by-trade dip; the second-by-second table below replaces it
     S.to_csv(OUT / "summary.csv", index=False)
+    X = accounts_1s(L)
+    X.to_csv(OUT / "accounts_second_by_second.csv", index=False)
+    print(X.to_string(index=False))
     L["leg1_change"], L["leg2_change"] = L.leg1_pts - L.leg1_1m, L.leg2_pts - L.leg2_1m
     C = L[(L.leg1_change.abs() > 1e-6) | (L.leg2_change.abs() > 1e-6)]
     C.to_csv(OUT / "trades_that_changed.csv", index=False)
