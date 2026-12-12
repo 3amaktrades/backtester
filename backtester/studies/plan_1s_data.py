@@ -56,30 +56,30 @@ def windows() -> pd.DataFrame:
     return W
 
 
-def quote():
-    cl, W = client(), windows()
+def quote(W=None, path=QUOTE):
+    cl, W = client(), (windows() if W is None else W)
 
     def one(r):
         return float(_retry(lambda: cl.metadata.get_cost(symbols=[f"{r.market}.v.0"], start=r.start_utc.isoformat(),
                                                          end=r.end_utc.isoformat(), **KW)))
     with ThreadPoolExecutor(4) as ex:
         W["usd"] = list(ex.map(one, W.itertuples()))
-    QUOTE.parent.mkdir(parents=True, exist_ok=True)
-    W.to_csv(QUOTE, index=False)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    W.to_csv(path, index=False)
     print(f"{len(W)} windows, quoted total ${W.usd.sum():.2f}  (nothing bought)")
 
 
-def download(max_cost: float):
-    W = windows()
-    if not QUOTE.exists():
+def download(max_cost: float, W=None, path=QUOTE, data=DATA):
+    W = windows() if W is None else W
+    if not Path(path).exists():
         raise SystemExit("No saved quote. Run the quote step first.")
-    Q = pd.read_csv(QUOTE)
+    Q = pd.read_csv(path)
     W = W.merge(Q[["file", "end_utc", "usd"]].assign(end_utc=lambda x: pd.to_datetime(x.end_utc, utc=True)),
                 on=["file", "end_utc"], how="left")
     if W.usd.isna().any():
         raise SystemExit("The trade list changed since the quote. Run the quote step again.")
-    DATA.mkdir(parents=True, exist_ok=True)
-    todo = W[[not (DATA / f).exists() for f in W.file]]
+    data.mkdir(parents=True, exist_ok=True)
+    todo = W[[not (data / f).exists() for f in W.file]]
     if W.usd.sum() > max_cost:
         raise SystemExit(f"Quoted ${W.usd.sum():.2f} is above the ${max_cost:.2f} limit. Nothing bought.")
     print(f"{len(todo)} of {len(W)} windows to download, quoted ${todo.usd.sum():.2f} (limit ${max_cost:.2f})", flush=True)
@@ -99,9 +99,9 @@ def download(max_cost: float):
                 time.sleep(5 * (attempt + 1))
         if df.empty:
             raise SystemExit(f"{r.file}: no data came back. Stopped.")
-        tmp = DATA / (r.file + ".tmp")
+        tmp = data / (r.file + ".tmp")
         df[["open", "high", "low", "close", "volume", "instrument_id"]].to_parquet(tmp)
-        tmp.replace(DATA / r.file)
+        tmp.replace(data / r.file)
         if n % 10 == 0 or n == len(todo):
             print(f"  {n}/{len(todo)} done, about ${spent:.2f} used", flush=True)
     print("All windows are on disk. Tell Claude it is done.")

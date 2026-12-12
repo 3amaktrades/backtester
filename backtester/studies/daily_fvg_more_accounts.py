@@ -52,10 +52,14 @@ SLIP = 0.25
 class Book:
     """All plan trades (no risk cap) with their minute-by-minute worst value per micro, from entry to 4 PM."""
 
-    def __init__(self):
-        A = labels(k50.load())
-        A = A.merge(ifvg_info()[["market", "kind", "fvg_id", "entry", "sgn"]], on=["market", "kind", "fvg_id"],
-                    how="left", validate="one_to_one").sort_values("entry_time").reset_index(drop=True)
+    def __init__(self, A=None):
+        """A: other trades in the same layout (times floored to the minute; optional first_low = lowest price from the
+        entry to the end of that minute, long frame). None = the plan's trades."""
+        if A is None:
+            A = labels(k50.load())
+            A = A.merge(ifvg_info()[["market", "kind", "fvg_id", "entry", "sgn"]], on=["market", "kind", "fvg_id"],
+                        how="left", validate="one_to_one")
+        A = A.sort_values("entry_time", kind="stable").reset_index(drop=True)
         self.A = A
         self.day = (A.entry_time + pd.Timedelta(hours=6)).dt.normalize()
         self.net1 = (A.leg1_pts * A.pt - C - A.roll1 * (C + 0.5)).to_numpy()
@@ -75,6 +79,8 @@ class Book:
                 # every minute of the clock, so NQ and ES line up even if one has no print
                 clock = ((ny[f:e] - self.day[i]) / pd.Timedelta(minutes=1)).to_numpy().astype(int)
                 low = ((lo[f:e] if r.sgn == 1 else -hi[f:e]) - r.entry)
+                if "first_low" in A:
+                    low[0] = r.first_low - r.entry
                 mark = np.maximum(low, -(r.stop_pts + SLIP))
                 k = np.arange(e - f)
                 a = np.where(k < j1, mark * r.pt - C, self.net1[i])
