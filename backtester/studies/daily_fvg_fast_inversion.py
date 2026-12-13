@@ -1,11 +1,11 @@
-"""Daily gap plan with 15-second and 30-second inversion entries instead of the 1-minute inversion.
+"""Daily gap plan with 15-, 30- and 45-second inversion entries instead of the 1-minute inversion.
 
 Everything else is the current plan (told for a buy; sells are mirrored): overnight first tap of a daily gap on NQ or
 ES, stop at the gap's far edge (followers: the matched stop), part off at 0.5R, stop to breakeven, runner 2R, flat by
 4 PM ET, followers on the other index. Costs: entry and stops 1 tick worse, targets need 1 tick through, $1.24 per
 micro round turn (placeholder).
 
-Entry: after the tap, the first 15s / 30s candle that closes above an opposing 15s / 30s gap (formed up to 1 hour before
+Entry: after the tap, the first 15s / 30s / 45s candle that closes above an opposing gap of the same size candles (formed up to 1 hour before
 the tap, not already closed through before the tap). Buy the next traded second, +1 tick. The inverting candle must be a
 later candle than the one that tapped.
 Setups: ALL 280 overnight taps, so nothing is picked with hindsight. Leaders must be tradeable at 4 micros / $3,500, and
@@ -245,7 +245,7 @@ def run():
     S = load_setups()
     PR = {m: Prices(m) for m in fd.PATHS}
     V = {}
-    for name, tf in (("1m inversion (plan)", 60), ("30s inversion", 30), ("15s inversion", 15)):
+    for name, tf in (("1m inversion (plan)", 60), ("45s inversion", 45), ("30s inversion", 30), ("15s inversion", 15)):
         X, late = build(tf, True, PR, S)
         T = pick(X)
         T.to_csv(OUT / f"trades_{tf}s.csv", index=False)
