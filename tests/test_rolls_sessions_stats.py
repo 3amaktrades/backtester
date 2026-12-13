@@ -44,12 +44,23 @@ def test_force_flat_at_new_york_time():
 
 
 def test_killzones_handle_daylight_saving():
-    winter = pd.Timestamp("2024-01-10 13:00", tz="UTC")   # 08:00 NY
-    summer = pd.Timestamp("2024-07-10 12:00", tz="UTC")   # 08:00 NY
+    winter = pd.Timestamp("2024-01-10 14:30", tz="UTC")   # 09:30 NY (EST)
+    summer = pd.Timestamp("2024-07-10 13:30", tz="UTC")   # 09:30 NY (EDT)
     assert in_window(winter, "ny_am") and in_window(summer, "ny_am")
-    assert not in_window(pd.Timestamp("2024-07-10 13:00", tz="UTC") + pd.Timedelta("2h"), "ny_am")
+    assert not in_window(pd.Timestamp("2024-07-10 16:00", tz="UTC"), "ny_am")   # 12:00 NY = lunch
+    assert in_window(pd.Timestamp("2024-07-10 16:00", tz="UTC"), "ny_lunch")
+    assert in_window(pd.Timestamp("2024-01-10 14:55", tz="UTC"), "macro_0950")  # 09:55 NY
     idx = pd.DatetimeIndex(["2024-01-10 01:30", "2024-01-10 05:00", "2024-01-10 07:00"], tz="UTC")  # 20:30, 00:00, 02:00 NY
     assert window_mask(idx, "asia").tolist() == [True, False, False]
+    assert window_mask(idx, "london").tolist() == [False, False, True]
+
+
+def test_session_label_standard_hours():
+    from backtester.sessions import session_label
+    idx = pd.DatetimeIndex(["2024-01-10 23:30", "2024-01-11 01:30", "2024-01-11 05:30",
+                            "2024-01-11 08:00", "2024-01-11 11:00", "2024-01-11 13:30"], tz="UTC")
+    # 18:30, 20:30, 00:30, 03:00, 06:00, 08:30 NY
+    assert session_label(idx).tolist() == ["futures_open", "asia", "after_midnight", "london", "pre_premarket", "ny_premarket"]
 
 
 def test_trading_day_starts_18_ny():
