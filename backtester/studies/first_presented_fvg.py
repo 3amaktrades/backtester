@@ -165,14 +165,14 @@ class Market:
         return r
 
 
-def study(sym):
-    M = Market(sym)
+def study(sym, M=None, sets=None, tfs=TFS, main_size=1.0):
+    """sets: list of (label, legs); default = the average-day zigzag at every size in SIZES."""
+    M = M or Market(sym)
     rows, ctrl = [], []
     rng = np.random.default_rng(7)
-    for X in SIZES:
-        legs = M.legs(X)
+    for X, legs in (sets or [(x, M.legs(x)) for x in SIZES]):
         print(sym, X, len(legs), flush=True)
-        for tf in TFS:
+        for tf in tfs:
             firsts = {}
             for li, leg in enumerate(legs):
                 d, i0, p0, ic, iend = leg
@@ -183,7 +183,7 @@ def study(sym):
                     big_seen |= big
                     if num == 1:
                         firsts[li] = (bot, top)
-                    if X != 1.0 and not (num == 1 or first_big):
+                    if main_size != "all" and X != main_size and not (num == 1 or first_big):
                         continue                        # later gaps are only needed for the main swing size
                     r = M.measure(tf, leg, bot, top, f)
                     o = M.off[f]

@@ -9,6 +9,7 @@ Targets:
   5m near 10%+   near edge of the nearest one that is at least 10% of a day's range away
   5m near 1R+    near edge of the nearest one that is at least as far as the stop
   15m near       near edge of the nearest opposing 15m gap (earlier test), for comparison
+  25 pts, 30 pts quick fixed targets (ES: points / 4)
 Every target is also run on "same" trades = trades that have all of 5m near and 15m near.
 fair_% = win rate that pure luck would give for that stop and target distance: stop / (stop + target), before costs.
 
@@ -23,33 +24,35 @@ from backtester.studies.first_presented_fvg import OUT, Market, session
 from backtester.studies.first_presented_fvg_trade import COMM, PT, STOPS, TICK, stats
 
 DIR = OUT / "5m_target_trade"
-TARGETS = ["5m near", "5m far", "5m near 10%+", "5m near 1R+", "15m near"]
+TARGETS = ["5m near", "5m far", "5m near 10%+", "5m near 1R+", "15m near", "25 pts", "30 pts"]
 
 
 def opposing(M, tf, d, i0, t, E):
     """Untouched opposing gaps beyond E at minute t, nearest first: (near, far)."""
     s, e, hi, lo, _, pos = M.tf[tf]
     x = i0 + int(M.H[i0:t].argmax() if d == 1 else M.L[i0:t].argmin())
-    out = []
-    for q in range(pos[x] + 1, pos[t] + 1):
-        if e[q] >= t:
-            continue
-        b, u = (hi[q], lo[q - 2]) if d == 1 else (hi[q - 2], lo[q])
-        near, far = (b, u) if d == 1 else (u, b)
-        if u <= b or d * (near - E) <= 0:
-            continue
-        seg = M.H[e[q] + 1:t + 1] if d == 1 else M.L[e[q] + 1:t + 1]
-        if seg.size and (seg.max() >= near if d == 1 else seg.min() <= near):
-            continue
-        out.append((near, far))
-    return sorted(out, key=lambda z: d * z[0])
+    q = np.arange(max(pos[x] + 1, 2), pos[t] + 1)
+    q = q[e[q] < t]
+    if not q.size:
+        return []
+    b, u = (hi[q], lo[q - 2]) if d == 1 else (hi[q - 2], lo[q])
+    near, far = (b, u) if d == 1 else (u, b)
+    a0 = e[q[0]] + 1
+    seg = M.H[a0:t + 1] if d == 1 else M.L[a0:t + 1]   # best price after each candle, up to the tap minute
+    after = (np.maximum.accumulate(seg[::-1])[::-1] if d == 1 else np.minimum.accumulate(seg[::-1])[::-1])
+    j = e[q] + 1 - a0
+    best = np.where(j < len(after), after[np.minimum(j, len(after) - 1)], np.nan)
+    touched = (best >= near) if d == 1 else (best <= near)
+    ok = (u > b) & (d * (near - E) > 0) & ~touched
+    out = sorted(zip(near[ok], far[ok]), key=lambda z: d * z[0])
+    return [(float(a), float(c)) for a, c in out]
 
 
-def run(sym):
-    M = Market(sym)
+def run(sym, M=None, legs=None):
+    M = M or Market(sym)
     div = 1.0 if sym == "NQ" else 4.0
     rows, taps = [], []
-    for li, leg in enumerate(M.legs(1.0)):
+    for li, leg in enumerate(M.legs(1.0) if legs is None else legs):
         g = M.gaps(15, leg)
         if not g:
             continue
@@ -85,7 +88,8 @@ def run(sym):
             lv = {"5m near": g5[0][0] if g5 else None, "5m far": g5[0][1] if g5 else None,
                   "5m near 10%+": next((z[0] for z in g5 if d * (z[0] - E) >= 0.1 * A), None),
                   "5m near 1R+": next((z[0] for z in g5 if d * (z[0] - E) >= risk), None),
-                  "15m near": g15[0][0] if g15 else None}
+                  "15m near": g15[0][0] if g15 else None,
+                  "25 pts": E + d * 25 / div, "30 pts": E + d * 30 / div}
             for tn in TARGETS:
                 T = lv[tn]
                 if T is None or d * (T - E) < TICK:

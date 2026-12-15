@@ -54,10 +54,10 @@ def on_older_gap(M, d, i0, bot, top, tf):
     return False
 
 
-def run(sym):
-    M = Market(sym)
+def run(sym, M=None, legs=None):
+    M = M or Market(sym)
     rows = []
-    for li, leg in enumerate(M.legs(1.0)):
+    for li, leg in enumerate(M.legs(1.0) if legs is None else legs):
         g = M.gaps(TF, leg)
         if not g:
             continue
